@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { Lift, TYPES } from "./lifts.js";
 
 const $ = (id) => document.getElementById(id);
 const SIZE = 560, SEG = 220;
@@ -81,12 +82,14 @@ function buildWorld(seed) {
   trees.castShadow = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   treePts = [];
+  let ra = seed >>> 0;
+  const rnd = () => { ra = (ra + 0x6d2b79f5) >>> 0; let t = ra; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   for (let t = 0; t < 8000 && treePts.length < 1100; t++) {
-    const x = (Math.random() - 0.5) * 520, z = (Math.random() - 0.5) * 520;
+    const x = (rnd() - 0.5) * 520, z = (rnd() - 0.5) * 520;
     if (Math.hypot(x, z) < 30) continue;
     const y = height(x, z), slope = Math.abs(height(x + 2, z) - y) + Math.abs(height(x, z + 2) - y);
     if (slope > 2 || y > 55 || y < -4) continue;
-    const k = 0.7 + Math.random() * 0.9;
+    const k = 0.7 + rnd() * 0.9;
     m.compose(p.set(x, y, z), q, s.set(k, k, k));
     trees.setMatrixAt(treePts.length, m);
     treePts.push([x, z]);
@@ -181,30 +184,142 @@ addEventListener("mousemove", (e) => {
 });
 canvas.addEventListener("click", () => { if (mode === "fps" && !overlayOpen() && !document.pointerLockElement) canvas.requestPointerLock?.(); });
 
+/* ---------- Remontées : construction, sélection, contrôle, sauvegarde ---------- */
+const KEY = "skiingfrench-save-v1";
+let lifts = [], selected = null, build = null, nextId = 1, worldSeed = 0, lastSig = "";
+const counters = {}, toastEl = $("toast");
+let toastT = 0;
+function toast(msg) {
+  toastEl.textContent = msg; toastEl.classList.remove("hidden");
+  clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.add("hidden"), 3500);
+}
+function addLift(key, a, b, run = false, sp = 100) {
+  counters[key] = (counters[key] || 0) + 1;
+  const l = new Lift(nextId++, key, a, b, height, counters[key]);
+  l.running = run; l.speedPct = sp; scene.add(l.group); lifts.push(l);
+  return l;
+}
+function removeLift(l) { scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
+function clearLifts() { [...lifts].forEach(removeLift); selected = null; nextId = 1; for (const k in counters) delete counters[k]; $("liftpanel").classList.add("hidden"); }
+function select(l) {
+  if (selected) selected.selected = false;
+  selected = l; if (l) { l.selected = true; $("lp-range").value = l.speedPct; }
+  $("liftpanel").classList.toggle("hidden", !l); refreshUI();
+}
+function focusLift(l) {
+  select(l); closeAll();
+  if (mode === "orbit") { const m = l.line[l.line.length >> 1]; controls.target.copy(m); camera.position.set(m.x + 70, m.y + 50, m.z + 70); }
+}
+function endBuild() { if (build) { scene.remove(build.line); build.line.geometry.dispose(); build = null; } }
+function startBuild(key) {
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); select(null);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x2f6fb8 }));
+  line.visible = false; line.frustumCulled = false; scene.add(line);
+  build = { key, a: null, line, len: 0 };
+  toast(`${TYPES[key].label} : clique sur la station de départ (en bas).`);
+}
+
+const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const pick = (ev, objs) => { ndc.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); rc.setFromCamera(ndc, camera); return rc.intersectObjects(objs, true); };
+let down = null;
+canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, b: e.button }; });
+canvas.addEventListener("pointermove", (e) => {
+  if (!build?.a) return;
+  const h = pick(e, [terrain])[0]; if (!h) return;
+  const a = build.a, pa = build.line.geometry.attributes.position;
+  pa.setXYZ(0, a.x, height(a.x, a.z) + 3, a.z); pa.setXYZ(1, h.point.x, h.point.y + 3, h.point.z); pa.needsUpdate = true;
+  build.line.visible = true; build.len = Math.round(Math.hypot(h.point.x - a.x, h.point.z - a.z));
+});
+canvas.addEventListener("pointerup", (e) => {
+  if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+  if (!playing || mode === "fps" || overlayOpen()) return;
+  if (build) {
+    const h = pick(e, [terrain])[0]; if (!h) return;
+    const p = { x: h.point.x, z: h.point.z };
+    if (!build.a) { build.a = p; toast("Départ posé. Clique sur la station d'arrivée (en haut)."); return; }
+    const T = TYPES[build.key], L = Math.hypot(p.x - build.a.x, p.z - build.a.z);
+    if (L < T.min || L > T.max) { toast(`Longueur ${Math.round(L)} m : il faut entre ${T.min} et ${T.max} m pour ce type.`); return; }
+    const [a, b] = height(build.a.x, build.a.z) <= height(p.x, p.z) ? [build.a, p] : [p, build.a];   // départ = point le plus bas
+    const l = addLift(build.key, a, b);
+    endBuild(); select(l); toast(`${l.name} construite. Démarre-la depuis le panneau.`);
+    return;
+  }
+  const hit = pick(e, lifts.flatMap((l) => l.pick))[0];
+  let o = hit?.object; while (o && !o.userData.lift) o = o.parent;
+  select(o ? o.userData.lift : null);
+});
+
+function refreshUI() {
+  $("st-lifts").textContent = `${lifts.filter((l) => l.running && !l.emergency).length} / ${lifts.length}`;
+  const sig = lifts.map((l) => l.name + l.status).join("|");
+  if (sig !== lastSig) {
+    lastSig = sig;
+    const box = $("lift-list"); box.replaceChildren();
+    if (!lifts.length) box.innerHTML = '<p class="empty">Aucune remontée construite.</p>';
+    for (const l of lifts) {
+      const b = document.createElement("button"); b.className = "liftrow";
+      b.innerHTML = `<span>${l.name} · ${l.T.label}</span><span>${l.status}</span>`;
+      b.onclick = () => focusLift(l); box.append(b);
+    }
+  }
+  const l = selected; if (!l) return;
+  const T = l.T, fixedKind = T.kind === "tram" || T.kind === "funi" || T.kind === "belt";
+  $("lp-name").textContent = l.name; $("lp-type").textContent = T.label; $("lp-status").textContent = l.status;
+  $("lp-detach").textContent = fixedKind ? "Sans objet" : T.detach ? "Oui (débrayable)" : "Non (pinces fixes)";
+  $("lp-len").textContent = Math.round(l.L) + " m";
+  $("lp-speed").textContent = `${(T.speed * l.v).toFixed(1)} m/s (max ${T.speed})`;
+  $("lp-reset").classList.toggle("hidden", !l.emergency);
+}
+setInterval(refreshUI, 250);
+
+$("lp-start").onclick = () => { if (!selected) return; if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); selected.running = true; };
+$("lp-stop").onclick = () => { if (selected) selected.running = false; };
+$("lp-emerg").onclick = () => { if (selected) selected.emergency = true; };
+$("lp-reset").onclick = () => { if (selected) { selected.emergency = false; selected.running = false; } };
+$("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
+$("lp-del").onclick = () => { const l = selected; if (l) { select(null); removeLift(l); refreshUI(); } };
+$("lp-close").onclick = () => select(null);
+for (const [key, T] of Object.entries(TYPES)) {
+  const b = document.createElement("button"); b.className = "btn"; b.textContent = T.label; b.title = `${T.min} à ${T.max} m`;
+  b.onclick = () => startBuild(key); $("build-types").append(b);
+}
+
+const loadSave = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+function saveGame() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ seed: worldSeed, min: gameMin, lifts: lifts.map((l) => l.toJSON()) }));
+    $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    toast("Partie enregistrée.");
+  } catch { toast("Enregistrement impossible sur ce navigateur."); }
+}
+$("btn-save").onclick = saveGame;
+$("btn-cont").onclick = () => { const d = loadSave(); if (d) startGame(d); };
+$("btn-cont").disabled = !loadSave();
+
 /* ---------- Interface ---------- */
 const menu = $("menu"), hud = $("hud");
-function startGame() {
-  buildWorld(newSeed());
+function startGame(data) {
+  worldSeed = data?.seed ?? newSeed();
+  buildWorld(worldSeed); clearLifts(); endBuild();
+  gameMin = data?.min ?? 8 * 60;
+  for (const j of data?.lifts || []) addLift(j.t, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp);
+  refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
   controls.target.set(0, 10, 0); camera.position.set(80, 60, 110);
 }
 function backToMenu() {
   if (mode === "fps") exitFps();
-  closeAll(); playing = false;
+  closeAll(); endBuild(); select(null); playing = false; $("btn-cont").disabled = !loadSave();
   hud.classList.add("hidden"); menu.classList.remove("hidden"); controls.autoRotate = true;
 }
 const toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-$("btn-new").onclick = startGame;
+$("btn-new").onclick = () => startGame();
 $("btn-menu").onclick = backToMenu;
 $("btn-fs").onclick = $("btn-fs-menu").onclick = toggleFullscreen;
 $("btn-cam").onclick = toggleCam;
 $("btn-map").onclick = () => toggle($("map"));
 $("btn-tab").onclick = () => toggle($("tablet"));
-$("btn-regen").onclick = () => {
-  buildWorld(newSeed()); closeAll();
-  if (mode === "fps") { player.x = 0; player.z = 40; camera.position.y = height(0, 40) + 1.7; }
-};
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = closeAll));
 
 addEventListener("keydown", (e) => {
@@ -214,7 +329,7 @@ addEventListener("keydown", (e) => {
   if (k === "c") toggleCam();
   else if (k === "m") toggle($("map"));
   else if (k === ",") toggle($("tablet"));
-  else if (k === "escape") closeAll();
+  else if (k === "escape") { if (build) endBuild(); else closeAll(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
@@ -228,7 +343,7 @@ setInterval(() => {
 
 let lastHelp = "";
 function help() {
-  const t = mode === "fps"
+  const t = build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
     ? (document.pointerLockElement ? "ZQSD ou flèches : marcher · Maj : courir · Souris : regarder · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
     : "Clic gauche : tourner · Clic droit : déplacer · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (t !== lastHelp) { $("help").textContent = t; lastHelp = t; }
@@ -253,6 +368,7 @@ renderer.setAnimationLoop(() => {
     const g = height(camera.position.x, camera.position.z) + 6;
     if (camera.position.y < g) camera.position.y = g;
   }
+  lifts.forEach((l) => l.update(dt, clock.elapsedTime));
   if (!$("map").classList.contains("hidden")) drawMap();
   help();
   renderer.render(scene, camera);
