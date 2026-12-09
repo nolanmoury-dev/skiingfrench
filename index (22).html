@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkiingFrench – Resort Management</title>
+<link rel="icon" href="assets/logo.jpeg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<!-- Menu principal -->
+<main id="menu" class="menu">
+  <section class="card">
+    <img class="logo" src="assets/logo.jpeg" alt="SkiingFrench – Resort Management, station de ski">
+    <nav class="buttons">
+      <button id="btn-new" class="btn primary">Nouvelle partie</button>
+      <button class="btn" disabled>Continuer</button>
+      <button class="btn" disabled>Options</button>
+      <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
+    </nav>
+    <p class="version">Version 0.1 · moteur 3D</p>
+  </section>
+</main>
+
+<!-- Interface en jeu -->
+<div id="hud" class="hud hidden">
+  <header class="topbar">
+    <img src="assets/logo.jpeg" alt="" class="mini-logo">
+    <strong class="title">SkiingFrench</strong>
+    <span class="chip" id="clock">08:00</span>
+    <span class="chip">Neige fraîche</span>
+    <span class="spacer"></span>
+    <button id="btn-fs" class="icon-btn" title="Plein écran">⛶</button>
+    <button id="btn-menu" class="icon-btn" title="Menu">☰</button>
+  </header>
+  <aside class="panel">
+    <h2>Remontées mécaniques</h2>
+    <p class="empty">Aucune remontée construite. Elles arrivent à l'étape suivante.</p>
+  </aside>
+  <footer class="help">Clic gauche : tourner · Clic droit : déplacer · Molette : zoom</footer>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
