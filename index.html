@@ -41,14 +41,40 @@
     <span class="chip" id="clock">08:00</span>
     <span class="chip">Neige fraîche</span>
     <span class="spacer"></span>
+    <button id="btn-cam" class="icon-btn" title="Vue à pied (C)">Vue à pied</button>
+    <button id="btn-map" class="icon-btn" title="Carte (M)">Carte</button>
+    <button id="btn-tab" class="icon-btn" title="Tablette (,)">Tablette</button>
     <button id="btn-fs" class="icon-btn" title="Plein écran">⛶</button>
     <button id="btn-menu" class="icon-btn" title="Menu">☰</button>
   </header>
-  <aside class="panel">
-    <h2>Remontées mécaniques</h2>
-    <p class="empty">Aucune remontée construite. Elles arrivent à l'étape suivante.</p>
-  </aside>
-  <footer class="help">Clic gauche : tourner · Clic droit : déplacer · Molette : zoom</footer>
+  <div id="tablet" class="overlay hidden">
+    <section class="tablet">
+      <header><h2>Tablette de gestion</h2><button class="icon-btn" data-close>Fermer</button></header>
+      <div class="stats">
+        <div class="stat"><b>0</b><span>Skieurs sur le domaine</span></div>
+        <div class="stat"><b>0 / 0</b><span>Remontées en service</span></div>
+        <div class="stat"><b>0 €</b><span>Recettes du jour</span></div>
+        <div class="stat"><b>Neige fraîche</b><span>Météo</span></div>
+      </div>
+      <section class="block">
+        <h3>Remontées mécaniques</h3>
+        <p class="empty">Aucune remontée construite. Elles arrivent à l'étape suivante.</p>
+      </section>
+      <section class="block">
+        <h3>Domaine</h3>
+        <p class="empty">Montagne <b id="seed">#0</b></p>
+        <button id="btn-regen" class="btn">Générer une nouvelle montagne</button>
+      </section>
+    </section>
+  </div>
+  <div id="map" class="overlay hidden">
+    <section class="mapbox">
+      <header><h2>Carte du domaine</h2><button class="icon-btn" data-close>Fermer</button></header>
+      <canvas id="mapcanvas" width="560" height="560"></canvas>
+      <p class="legend">Nord en haut · courbes de niveau tous les 6 m · flèche rouge : toi · rond bleu : village</p>
+    </section>
+  </div>
+  <footer class="help" id="help"></footer>
 </div>
 
 <script type="module" src="js/main.js"></script>
