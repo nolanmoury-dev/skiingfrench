@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Lift, TYPES } from "./lifts.js";
 
 const $ = (id) => document.getElementById(id);
-const SIZE = 560, SEG = 220;
+const SIZE = 1400, SEG = 320, LIM = SIZE / 2 - 8;
 
 /* ---------- Bruit et relief (montagne aléatoire, pentes douces) ---------- */
 let offX = 0, offZ = 0;
@@ -17,11 +17,11 @@ function noise(x, z) {
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 function height(x, z) {
   const X = x + offX, Z = z + offZ;
-  let r = 0, s = 0, a = 1, f = 0.0075;
+  let r = 0, s = 0, a = 1, f = 0.0055;
   for (let i = 0; i < 4; i++) { const n = noise(X * f, Z * f); r += a * (1 - Math.abs(n * 2 - 1)); s += a * n; a *= 0.5; f *= 2.1; }
-  const peaks = (r * 0.45 + s * 0.55) * 48 - 14;
+  const peaks = (r * 0.45 + s * 0.55) * 60 - 18;
   const valley = 1.5 + noise(x * 0.03, z * 0.03) * 1.5;      // village : fond de vallée presque plat
-  return valley + (peaks - valley) * smooth(35, 150, Math.hypot(x, z));
+  return valley + (peaks - valley) * smooth(45, 220, Math.hypot(x, z));
 }
 const newSeed = () => Math.floor(Math.random() * 1e6);
 
@@ -33,12 +33,12 @@ renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 const sky = new THREE.Color(0x9cc6ee);
 scene.background = sky;
-scene.fog = new THREE.Fog(sky, 180, 520);
-const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 1200);
+scene.fog = new THREE.Fog(sky, 350, 1100);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 2600);
 camera.position.set(90, 70, 130);
 
 const controls = new OrbitControls(camera, canvas);
-Object.assign(controls, { enableDamping: true, maxPolarAngle: Math.PI * 0.48, minDistance: 15, maxDistance: 420, autoRotate: true, autoRotateSpeed: 0.5 });
+Object.assign(controls, { enableDamping: true, maxPolarAngle: Math.PI * 0.48, minDistance: 15, maxDistance: 900, autoRotate: true, autoRotateSpeed: 0.5 });
 controls.target.set(0, 12, 0);
 
 scene.add(new THREE.HemisphereLight(0xdcecff, 0x6b7f99, 1.0));
@@ -46,8 +46,8 @@ const sun = new THREE.DirectionalLight(0xfff4e0, 2.2);
 sun.position.set(-160, 220, 90);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -260, right: 260, top: 260, bottom: -260, near: 10, far: 700 });
-scene.add(sun);
+Object.assign(sun.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 10, far: 800 });
+scene.add(sun, sun.target);
 
 /* ---------- Monde (régénérable) ---------- */
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
@@ -78,17 +78,17 @@ function buildWorld(seed) {
   terrain.receiveShadow = true;
   scene.add(terrain);
 
-  trees = new THREE.InstancedMesh(treeGeo, treeMat, 1100);
+  trees = new THREE.InstancedMesh(treeGeo, treeMat, 2600);
   trees.castShadow = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   treePts = [];
   let ra = seed >>> 0;
   const rnd = () => { ra = (ra + 0x6d2b79f5) >>> 0; let t = ra; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  for (let t = 0; t < 8000 && treePts.length < 1100; t++) {
-    const x = (rnd() - 0.5) * 520, z = (rnd() - 0.5) * 520;
+  for (let t = 0; t < 24000 && treePts.length < 2600; t++) {
+    const x = (rnd() - 0.5) * (SIZE - 40), z = (rnd() - 0.5) * (SIZE - 40);
     if (Math.hypot(x, z) < 30) continue;
     const y = height(x, z), slope = Math.abs(height(x + 2, z) - y) + Math.abs(height(x, z + 2) - y);
-    if (slope > 2 || y > 55 || y < -4) continue;
+    if (slope > 2 || y > 70 || y < -4) continue;
     const k = 0.7 + rnd() * 0.9;
     m.compose(p.set(x, y, z), q, s.set(k, k, k));
     trees.setMatrixAt(treePts.length, m);
@@ -101,14 +101,14 @@ function buildWorld(seed) {
 
 /* ---------- Carte (touche M) ---------- */
 function buildMap() {
-  const N = 280, hs = new Float32Array(N * N), cl = (v) => Math.min(N - 1, Math.max(0, v));
+  const N = 340, hs = new Float32Array(N * N), cl = (v) => Math.min(N - 1, Math.max(0, v));
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) hs[j * N + i] = height((i / (N - 1) - 0.5) * SIZE, (j / (N - 1) - 0.5) * SIZE);
   const H = (i, j) => hs[cl(j) * N + cl(i)];
   const img = new ImageData(N, N), cell = SIZE / (N - 1);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const h = H(i, j), dx = H(i + 1, j) - H(i - 1, j), dz = H(i, j + 1) - H(i, j - 1);
     const light = Math.min(1.1, Math.max(0.65, 0.86 - (dx + dz) * 0.04));
-    const slope = Math.hypot(dx, dz) / (2 * cell), t = Math.min(1, Math.max(0, h / 45)), rk = smooth(0.12, 0.4, slope);
+    const slope = Math.hypot(dx, dz) / (2 * cell), t = Math.min(1, Math.max(0, h / 60)), rk = smooth(0.12, 0.4, slope);
     let r = 206 + 49 * t, g = 226 + 29 * t, b = 246 + 9 * t;
     r += (125 - r) * rk; g += (135 - g) * rk; b += (150 - b) * rk;
     const k = Math.floor(h / 6) !== Math.floor(H(i + 1, j) / 6) || Math.floor(h / 6) !== Math.floor(H(i, j + 1) / 6) ? 0.78 : 1;
@@ -171,8 +171,8 @@ function walk(dt) {
   const sp = (keys.has("shift") ? 18 : 7) * dt;
   const f = (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
   const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("q") || keys.has("a") || keys.has("arrowleft") ? 1 : 0);
-  player.x = Math.max(-270, Math.min(270, player.x + (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp));
-  player.z = Math.max(-270, Math.min(270, player.z + (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp));
+  player.x = Math.max(-LIM, Math.min(LIM, player.x + (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp));
+  player.z = Math.max(-LIM, Math.min(LIM, player.z + (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp));
   const gy = height(player.x, player.z) + 1.7;
   camera.position.set(player.x, camera.position.y + (gy - camera.position.y) * Math.min(1, dt * 12), player.z);
   camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
@@ -185,7 +185,7 @@ addEventListener("mousemove", (e) => {
 canvas.addEventListener("click", () => { if (mode === "fps" && !overlayOpen() && !document.pointerLockElement) canvas.requestPointerLock?.(); });
 
 /* ---------- Remontées : construction, sélection, contrôle, sauvegarde ---------- */
-const KEY = "skiingfrench-save-v1";
+const KEY = "skiingfrench-save-v2";
 let lifts = [], selected = null, build = null, nextId = 1, worldSeed = 0, lastSig = "";
 const counters = {}, toastEl = $("toast");
 let toastT = 0;
@@ -223,8 +223,10 @@ const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
 const pick = (ev, objs) => { ndc.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); rc.setFromCamera(ndc, camera); return rc.intersectObjects(objs, true); };
 let down = null;
 canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, b: e.button }; });
+let lastMove = 0;
 canvas.addEventListener("pointermove", (e) => {
-  if (!build?.a) return;
+  if (!build?.a || performance.now() - lastMove < 60) return;
+  lastMove = performance.now();
   const h = pick(e, [terrain])[0]; if (!h) return;
   const a = build.a, pa = build.line.geometry.attributes.position;
   pa.setXYZ(0, a.x, height(a.x, a.z) + 3, a.z); pa.setXYZ(1, h.point.x, h.point.y + 3, h.point.z); pa.needsUpdate = true;
@@ -333,6 +335,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
+document.addEventListener("click", (e) => e.target.closest?.("button")?.blur());
 addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "f" && !playing && !e.ctrlKey && !e.metaKey) toggleFullscreen(); });
 
 let gameMin = 8 * 60;
@@ -345,7 +348,7 @@ let lastHelp = "";
 function help() {
   const t = build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
     ? (document.pointerLockElement ? "ZQSD ou flèches : marcher · Maj : courir · Souris : regarder · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
-    : "Clic gauche : tourner · Clic droit : déplacer · Molette : zoom · C : vue à pied · M : carte · , : tablette";
+    : "ZQSD : déplacer la caméra · Espace / X : monter / descendre · Maj : accélérer · Clic gauche : tourner · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (t !== lastHelp) { $("help").textContent = t; lastHelp = t; }
 }
 
@@ -364,10 +367,25 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (mode === "fps") { if (!overlayOpen()) walk(dt); }
   else {
+    if (playing && !overlayOpen()) {
+      const f = (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
+      const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("q") || keys.has("a") || keys.has("arrowleft") ? 1 : 0);
+      const u = (keys.has(" ") ? 1 : 0) - (keys.has("x") ? 1 : 0);
+      if (f || r || u) {
+        camera.getWorldDirection(dirV); dirV.y = 0; dirV.normalize();
+        const sp = Math.max(30, camera.position.distanceTo(controls.target) * 0.7) * (keys.has("shift") ? 3 : 1) * dt;
+        const mx = (dirV.x * f - dirV.z * r) * sp, my = u * sp, mz = (dirV.z * f + dirV.x * r) * sp;
+        const t = controls.target;
+        const cx = Math.max(-LIM, Math.min(LIM, t.x + mx)) - t.x, cz = Math.max(-LIM, Math.min(LIM, t.z + mz)) - t.z;
+        camera.position.add({ x: cx, y: my, z: cz }); t.add({ x: cx, y: my, z: cz });
+      }
+    }
     controls.update();
     const g = height(camera.position.x, camera.position.z) + 6;
     if (camera.position.y < g) camera.position.y = g;
   }
+  const c0 = mode === "fps" ? camera.position : controls.target;
+  sun.target.position.set(c0.x, 0, c0.z); sun.position.set(c0.x - 160, 220, c0.z + 90);
   lifts.forEach((l) => l.update(dt, clock.elapsedTime));
   if (!$("map").classList.contains("hidden")) drawMap();
   help();
