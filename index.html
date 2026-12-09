@@ -25,7 +25,7 @@
     <img class="logo" src="assets/logo.jpeg" alt="SkiingFrench – Resort Management, station de ski">
     <nav class="buttons">
       <button id="btn-new" class="btn primary">Nouvelle partie</button>
-      <button class="btn" disabled>Continuer</button>
+      <button id="btn-cont" class="btn" disabled>Continuer</button>
       <button class="btn" disabled>Options</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
     </nav>
@@ -52,18 +52,23 @@
       <header><h2>Tablette de gestion</h2><button class="icon-btn" data-close>Fermer</button></header>
       <div class="stats">
         <div class="stat"><b>0</b><span>Skieurs sur le domaine</span></div>
-        <div class="stat"><b>0 / 0</b><span>Remontées en service</span></div>
+        <div class="stat"><b id="st-lifts">0 / 0</b><span>Remontées en service</span></div>
         <div class="stat"><b>0 €</b><span>Recettes du jour</span></div>
         <div class="stat"><b>Neige fraîche</b><span>Météo</span></div>
       </div>
       <section class="block">
         <h3>Remontées mécaniques</h3>
-        <p class="empty">Aucune remontée construite. Elles arrivent à l'étape suivante.</p>
+        <div id="lift-list" class="list"><p class="empty">Aucune remontée construite.</p></div>
       </section>
       <section class="block">
-        <h3>Domaine</h3>
-        <p class="empty">Montagne <b id="seed">#0</b></p>
-        <button id="btn-regen" class="btn">Générer une nouvelle montagne</button>
+        <h3>Construire une remontée</h3>
+        <div id="build-types" class="grid"></div>
+      </section>
+      <section class="block">
+        <h3>Partie</h3>
+        <p class="empty">Montagne <b id="seed">#0</b> : fixe pour toute la partie.</p>
+        <button id="btn-save" class="btn">Enregistrer la partie</button>
+        <p class="empty" id="savedAt"></p>
       </section>
     </section>
   </div>
@@ -74,6 +79,25 @@
       <p class="legend">Nord en haut · courbes de niveau tous les 6 m · flèche rouge : toi · rond bleu : village</p>
     </section>
   </div>
+  <aside id="liftpanel" class="liftpanel hidden">
+    <header class="lp-head"><h2 id="lp-name"></h2><button id="lp-close" class="icon-btn" title="Fermer">✕</button></header>
+    <p class="empty" id="lp-type"></p>
+    <dl>
+      <dt>État</dt><dd id="lp-status"></dd>
+      <dt>Débrayable</dt><dd id="lp-detach"></dd>
+      <dt>Longueur</dt><dd id="lp-len"></dd>
+      <dt>Vitesse</dt><dd id="lp-speed"></dd>
+    </dl>
+    <label class="range">Vitesse de consigne <input type="range" id="lp-range" min="20" max="100" value="100"></label>
+    <div class="row">
+      <button id="lp-start" class="btn">Démarrer</button>
+      <button id="lp-stop" class="btn">Arrêter</button>
+      <button id="lp-emerg" class="btn danger">Arrêt d'urgence</button>
+      <button id="lp-reset" class="btn hidden">Réarmer</button>
+      <button id="lp-del" class="btn ghost">Démolir</button>
+    </div>
+  </aside>
+  <div id="toast" class="toast hidden"></div>
   <footer class="help" id="help"></footer>
 </div>
 
