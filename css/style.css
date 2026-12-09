@@ -70,3 +70,26 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .mapbox { width: min(640px, 100%); background: var(--white); border: 6px solid var(--black); border-radius: 16px; overflow: hidden; }
 #mapcanvas { width: 100%; aspect-ratio: 1; display: block; }
 .legend { padding: 8px 14px; font-size: 13px; color: #3b4a63; }
+
+/* Étape 2 : remontées */
+.list { display: grid; gap: 6px; max-height: 180px; overflow: auto; }
+.liftrow { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 2px solid var(--navy); border-radius: 8px;
+  background: var(--ice); color: var(--navy); font: 600 15px var(--font-body); cursor: pointer; text-align: left; }
+.liftrow:hover { background: var(--blue); color: var(--white); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.grid .btn { font-size: 17px; padding: 10px; }
+.liftpanel { position: absolute; left: 14px; bottom: 54px; width: min(360px, calc(100% - 28px)); padding: 12px 14px;
+  background: rgba(255,255,255,.96); border: 2px solid var(--navy); border-radius: 12px; }
+.lp-head { display: flex; justify-content: space-between; align-items: center; }
+.lp-head h2 { font: 700 26px var(--font-title); color: var(--navy); }
+.lp-head .icon-btn { height: 30px; min-width: 30px; }
+.liftpanel dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0; font-size: 14px; }
+.liftpanel dt { color: #3b4a63; }
+.liftpanel dd { font-weight: 600; margin: 0; }
+.range { display: grid; gap: 4px; font-size: 14px; color: #3b4a63; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.row .btn { font-size: 17px; padding: 9px 12px; }
+.btn.danger { background: var(--red); color: var(--white); border-color: var(--black); }
+.btn.danger:hover:not(:disabled) { background: var(--black); }
+.toast { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 8px 16px;
+  background: var(--black); color: var(--white); border: 2px solid var(--blue); border-radius: 999px; font-size: 15px; text-align: center; }
