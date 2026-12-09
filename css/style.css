@@ -52,3 +52,21 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 
 @media (max-width: 600px) { .panel { width: calc(100% - 28px); } .chip:nth-of-type(2) { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Étape 1.5 : boutons texte, tablette, carte */
+.icon-btn { width: auto; min-width: 38px; padding: 0 12px; font: 600 15px var(--font-body); }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 12px; background: rgba(0,0,0,.55); }
+.tablet { width: min(780px, 100%); max-height: 88vh; overflow: auto; background: var(--white);
+  border: 10px solid var(--black); border-radius: 26px; box-shadow: 0 0 0 2px var(--blue), 0 20px 60px rgba(0,0,0,.6); }
+.tablet header, .mapbox header { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: var(--navy); color: var(--white); }
+.tablet h2, .mapbox h2 { font: 700 26px var(--font-title); letter-spacing: .03em; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 14px; }
+.stat { border: 2px solid var(--navy); border-radius: 10px; padding: 10px 12px; background: var(--ice); }
+.stat b { display: block; font: 700 28px var(--font-title); color: var(--navy); }
+.stat span { font-size: 13px; color: #3b4a63; }
+.block { padding: 0 14px 14px; }
+.block h3 { font: 700 22px var(--font-title); color: var(--navy); margin-bottom: 6px; }
+.block .btn { margin-top: 10px; font-size: 19px; }
+.mapbox { width: min(640px, 100%); background: var(--white); border: 6px solid var(--black); border-radius: 16px; overflow: hidden; }
+#mapcanvas { width: 100%; aspect-ratio: 1; display: block; }
+.legend { padding: 8px 14px; font-size: 13px; color: #3b4a63; }
