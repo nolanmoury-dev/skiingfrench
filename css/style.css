@@ -93,3 +93,8 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .btn.danger:hover:not(:disabled) { background: var(--black); }
 .toast { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 8px 16px;
   background: var(--black); color: var(--white); border: 2px solid var(--blue); border-radius: 999px; font-size: 15px; text-align: center; }
+
+/* Étape 3 : vue à pied (pupitre, embarquement) */
+.prompt { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 10px 20px;
+  background: var(--navy); color: var(--white); border: 2px solid var(--white); border-radius: 12px; box-shadow: 0 0 0 2px var(--black);
+  font: 700 22px var(--font-title); letter-spacing: .04em; text-align: center; pointer-events: none; }
