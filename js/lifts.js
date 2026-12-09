@@ -2,13 +2,13 @@ import * as THREE from "three";
 
 /* Types de remontées (vitesses en m/s, longueurs en m) */
 export const TYPES = {
-  tk:    { code: "TK",    label: "Téléski (tire-fesses)", kind: "surface", detach: false, speed: 2.8, gap: 2.6, spacing: 14, min: 80,  max: 500 },
-  ts:    { code: "TS",    label: "Télésiège fixe",        kind: "chair",   detach: false, speed: 2.2, gap: 4.2, spacing: 20, min: 150, max: 540 },
-  tsd:   { code: "TSD",   label: "Télésiège débrayable",  kind: "chair",   detach: true,  speed: 5.0, gap: 4.2, spacing: 22, min: 250, max: 540 },
-  tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   detach: true,  speed: 6.0, gap: 5.0, spacing: 30, min: 300, max: 540 },
-  tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              min: 300, max: 540 },
-  funi:  { code: "FUNI",  label: "Funiculaire",           kind: "funi",    detach: false, speed: 7.0, gap: 4.4,              min: 150, max: 540 },
-  tapis: { code: "TAPIS", label: "Tapis roulant",         kind: "belt",    detach: false, speed: 0.9, gap: 0,   spacing: 3,  min: 20,  max: 120 },
+  tk:    { code: "TK",    label: "Téléski (tire-fesses)", kind: "surface", detach: false, speed: 2.8, gap: 2.6, spacing: 14, min: 60, max: 600 },
+  ts:    { code: "TS",    label: "Télésiège fixe",        kind: "chair",   detach: false, speed: 2.2, gap: 4.2, spacing: 20, min: 120, max: 900 },
+  tsd:   { code: "TSD",   label: "Télésiège débrayable",  kind: "chair",   detach: true,  speed: 5.0, gap: 4.2, spacing: 22, min: 200, max: 1200 },
+  tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   detach: true,  speed: 6.0, gap: 5.0, spacing: 30, min: 250, max: 1300 },
+  tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              min: 250, max: 1300 },
+  funi:  { code: "FUNI",  label: "Funiculaire",           kind: "funi",    detach: false, speed: 7.0, gap: 4.4,              min: 120, max: 900 },
+  tapis: { code: "TAPIS", label: "Tapis roulant",         kind: "belt",    detach: false, speed: 0.9, gap: 0,   spacing: 3,  min: 15, max: 120 },
 };
 
 /* Matériaux et gabarits de véhicules (tournés vers +z, origine = point d'accroche au câble) */
