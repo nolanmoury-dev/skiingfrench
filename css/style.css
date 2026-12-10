@@ -103,3 +103,30 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .liftpanel.console::before { content: "PUPITRE DE COMMANDE"; display: block; margin: -12px -14px 10px; padding: 8px 14px;
   background: var(--navy); color: var(--white); font: 700 18px var(--font-title); letter-spacing: .1em; }
 .liftpanel.console #lp-del { display: none; }
+
+/* Pupitre : voyants, gros boutons, hangar */
+.liftpanel { max-height: calc(100vh - 130px); overflow: auto; }
+.leds { display: flex; gap: 8px; margin: 8px 0; }
+.led { flex: 1; display: flex; align-items: center; gap: 7px; padding: 5px 8px; border: 2px solid var(--navy); border-radius: 8px;
+  font: 700 14px var(--font-title); letter-spacing: .08em; text-transform: uppercase; color: #55657f; background: var(--ice); }
+.led i { width: 13px; height: 13px; border-radius: 50%; background: #9aa6b8; box-shadow: inset 0 0 0 2px rgba(0,0,0,.2); flex: none; }
+#led-run.on { color: #0b5a26; border-color: #1fa64a; } #led-run.on i { background: #1fa64a; box-shadow: 0 0 10px #1fa64a; }
+#led-stop.on { color: #7a4d00; border-color: #f0a020; } #led-stop.on i { background: #f0a020; box-shadow: 0 0 10px #f0a020; }
+#led-emerg.on { color: var(--red); border-color: var(--red); } #led-emerg.on i { background: var(--red); box-shadow: 0 0 12px var(--red); animation: blink .45s infinite alternate; }
+@keyframes blink { to { opacity: .3; } }
+.presets { display: flex; gap: 6px; margin-top: 6px; }
+.btn.mini { flex: 1; font-size: 15px; padding: 6px 8px; }
+.btn.go { background: #1fa64a; border-color: #0b5a26; color: var(--white); }
+.btn.go:hover:not(:disabled) { background: #0b5a26; border-color: #0b5a26; }
+.btn.halt { background: #f0a020; border-color: #7a4d00; color: var(--black); }
+.btn.halt:hover:not(:disabled) { background: #7a4d00; color: var(--white); border-color: #7a4d00; }
+.btn.wide { flex: 1 1 100%; }
+.btn.on { background: var(--navy); color: var(--white); }
+.row .btn.go, .row .btn.halt { flex: 1; }
+.hallbox { margin-top: 12px; padding: 8px 10px 10px; border: 2px dashed var(--navy); border-radius: 10px; }
+.hallbox h3 { font: 700 20px var(--font-title); color: var(--navy); }
+.hallbox .row .btn { flex: 1; }
+.liftpanel.console { width: min(540px, calc(100% - 28px)); }
+.liftpanel.console .btn { font-size: 20px; padding: 12px 14px; }
+.liftpanel.console .btn.mini { font-size: 17px; padding: 8px; }
+.liftpanel.console dl { font-size: 16px; }
