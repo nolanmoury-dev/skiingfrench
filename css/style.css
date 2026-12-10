@@ -94,7 +94,12 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .toast { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 8px 16px;
   background: var(--black); color: var(--white); border: 2px solid var(--blue); border-radius: 999px; font-size: 15px; text-align: center; }
 
-/* Étape 3 : vue à pied (pupitre, embarquement) */
-.prompt { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 10px 20px;
-  background: var(--navy); color: var(--white); border: 2px solid var(--white); border-radius: 12px; box-shadow: 0 0 0 2px var(--black);
-  font: 700 22px var(--font-title); letter-spacing: .04em; text-align: center; pointer-events: none; }
+/* Étape 3 : vue à pied, pupitre de gare, skis */
+.prompt { position: absolute; bottom: 52px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); padding: 10px 20px;
+  font: 700 20px var(--font-title); letter-spacing: .03em; text-align: center; color: var(--white); background: var(--navy);
+  border: 2px solid var(--white); border-radius: 999px; box-shadow: 0 6px 24px rgba(0,0,0,.45); pointer-events: none; }
+.liftpanel.console { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(430px, calc(100% - 28px));
+  background: var(--white); border: 10px solid var(--black); border-radius: 22px; box-shadow: 0 0 0 2px var(--blue), 0 20px 60px rgba(0,0,0,.6); }
+.liftpanel.console::before { content: "PUPITRE DE COMMANDE"; display: block; margin: -12px -14px 10px; padding: 8px 14px;
+  background: var(--navy); color: var(--white); font: 700 18px var(--font-title); letter-spacing: .1em; }
+.liftpanel.console #lp-del { display: none; }
