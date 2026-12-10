@@ -21,6 +21,7 @@ const M = {
   white: mat(0xf4f7fb), navy: mat(0x0f2a5c), red: mat(0xd8323b, { roughness: 0.4 }), blue: mat(0x2f6fb8),
   glass: mat(0x9ed0ff, { roughness: 0.1, transparent: true, opacity: 0.55 }), cable: mat(0x23272e, { metalness: 0.7, roughness: 0.4 }),
   beacon: mat(0x2f6fb8, { emissive: 0x2f6fb8, emissiveIntensity: 0.9 }),
+  green: mat(0x1fa64a, { emissive: 0x1fa64a, emissiveIntensity: 0.5 }), orange: mat(0xf0a020, { emissive: 0xf0a020, emissiveIntensity: 0.4 }),
 };
 const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; return o; };
 const cyl = (r, h, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 8), m); o.position.set(x, y, z); o.castShadow = true; return o; };
@@ -38,7 +39,7 @@ const RIDE = { tram: [0, -1.75, 0], funi: [0, 2.2, 0] };
 const TAGGEO = new THREE.BoxGeometry(0.22, 0.22, 0.22);
 
 const sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-const _v = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3();
 
 function ribbon(pts, perp, half, m) {
   const pos = [], idx = [];
@@ -54,7 +55,7 @@ function ribbon(pts, perp, half, m) {
 export class Lift {
   constructor(id, key, A, B, h, n) {
     Object.assign(this, { id, key, A, B, h, T: TYPES[key], name: `${TYPES[key].code} ${n}` });
-    Object.assign(this, { running: false, emergency: false, speedPct: 100, v: 0, dwell: 25, dirSign: 1, p: 0, veh: [], pick: [], markers: [], own: [], selected: false });
+    Object.assign(this, { running: false, emergency: false, speedPct: 100, v: 0, dwell: 25, dirSign: 1, p: 0, veh: [], pick: [], markers: [], own: [], selected: false, mode: "off", hall: null, relT: 0 });
     this.group = new THREE.Group();
     this.build();
     this.update(0, 0);
@@ -180,8 +181,8 @@ export class Lift {
       ped.userData.lift = this; this.pick.push(ped);
       const scr = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.48, 0.05), this.screen);
       scr.position.set(0, 1.32, 0.1); scr.rotation.x = -0.45;
-      const btn = cyl(0.07, 0.05, M.red, 0.28, 1.0, 0.29); btn.rotation.x = Math.PI / 2;
-      cons.add(ped, box(0.94, 0.1, 0.59, M.white, 0, 1.15, 0), scr, btn, box(0.08, 0.5, 0.08, M.steel, 0, 1.3, -0.22));
+      const btns = [[M.green, -0.28], [M.orange, 0], [M.red, 0.28]].map(([m, x]) => { const b = cyl(0.07, 0.05, m, x, 1.0, 0.29); b.rotation.x = Math.PI / 2; return b; });
+      cons.add(ped, box(0.94, 0.1, 0.59, M.white, 0, 1.15, 0), scr, ...btns, box(0.08, 0.5, 0.08, M.steel, 0, 1.3, -0.22));
       g.add(cons);
       this.cons.push({ x: p.x + lx * cosY + lz * sinY, z: p.z - lx * sinY + lz * cosY });
       const ex = hollow ? [0, -3] : [-(w / 2 + 3.5), 0];  // point de sortie : couloir entre les véhicules, ou côté opposé au pupitre
@@ -206,6 +207,129 @@ export class Lift {
     if (k === "chair" || k === "cabin") {
       const loop = this.loopLen, N = Math.max(2, Math.floor(loop / 37));
       for (let i = 0; i < N; i++) { const m = new THREE.Mesh(TAGGEO, M.white); this.group.add(m); this.tags.push({ m, u: (i * loop) / N }); }
+    }
+    if (T.detach && (k === "chair" || k === "cabin")) this.buildHangar();
+  }
+
+
+  /* ---- Hangar : télésièges débrayables et cabines se rangent petit à petit (rail de garage), puis ressortent ---- */
+  buildHangar() {
+    const T = this.T, k = T.kind, N = this.veh.length, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[T.model] || 1.2;
+    const R = 2.2, sf = 11, X0 = this.r, w = T.sw || 12;                    // rayon des virages, rail de raccordement, ligne de descente
+    const rowSp = half * 2 + 0.9, zsp = k === "cabin" ? 3.2 : 1.15;
+    const xr0 = Math.max(w / 2 + 2.4, X0 + 2 * R + 0.6), C = Math.floor(30 / zsp) + 1, rows = Math.ceil(N / C);
+    const zFar = sf - R - 0.6 - (C - 1) * zsp;
+    const p0 = this.line[0], p1 = this.at(new THREE.Vector3(), Math.min(30, this.L * 0.5), 0);
+    const pitch = Math.atan2(p1.y - p0.y, Math.hypot(p1.x - p0.x, p1.z - p0.z));
+    const hg = new THREE.Group();                                           // repère du hangar : suit la pente de la ligne
+    hg.position.copy(p0); hg.rotation.order = "YXZ"; hg.rotation.y = this.yaw; hg.rotation.x = -pitch;
+    this.group.add(hg); hg.updateMatrixWorld(true);
+    const H = (this.hall = { hg, R, sf, X0, rows, C, slots: [] });
+    const q = (Math.PI * R) / 2;
+    for (let i = 0; i < rows; i++) for (let j = 0; j < C && H.slots.length < N; j++) {
+      const xr = xr0 + i * rowSp, zs = zFar + j * zsp, Lf = xr - X0 - 2 * R, Ld = sf - R - zs;
+      H.slots.push({ xr, zs, q, Lf, Ld, tot: 2 * q + Lf + Ld, o: null, row: i, j });
+    }
+    H.outOrder = H.slots.slice().sort((a, b) => a.row - b.row || b.j - a.j);
+    this.uDiv = 2 * this.L + Math.PI * this.r - (sf + R); this.uMerge = 2 * this.L + Math.PI * this.r - (sf - R); this.sMerge = sf - R;
+
+    /* bâtiment : toit, parois vitrées, piliers, enseigne, rails de garage */
+    const xMin = xr0 - rowSp / 2 - 0.8, xMax = xr0 + (rows - 1) * rowSp + rowSp / 2 + 0.8, zMin = zFar - 1.5, zMax = sf + 3.2;
+    const wid = xMax - xMin, len = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
+    hg.add(box(wid, 0.35, len, M.navy, cx, 1.55, cz), box(wid + 0.3, 0.1, len + 0.3, M.white, cx, 1.78, cz));
+    hg.add(box(0.12, 6.2, len, M.glass, xMax, -1.55, cz), box(wid, 6.2, 0.12, M.glass, cx, -1.55, zMin));
+    const cv = document.createElement("canvas"); cv.width = 384; cv.height = 64;
+    const c = cv.getContext("2d");
+    c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
+    c.fillStyle = "#fff"; c.font = "700 34px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("HANGAR " + this.name, 192, 34);
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthWrite: false }));
+    sign.scale.set(10, 1.7, 1); sign.position.set(cx, 3.6, cz); hg.add(sign); this.own.push(sign.material.map);
+    const px = [xMin + 0.3, xMax - 0.3]; for (let i = 0; i < rows - 1; i++) px.push(xr0 + (i + 0.5) * rowSp);
+    for (const x of px) for (const z of [zMin + 0.4, zMax - 0.25]) {
+      const top = hg.localToWorld(new THREE.Vector3(x, 1.35, z)), g0 = this.h(top.x, top.z) - 1;
+      this.group.add(box(0.4, top.y - g0, 0.4, M.white, top.x, (top.y + g0) / 2, top.z));
+    }
+    const P = { x: 0, z: 0, hx: 0, hz: 0 };
+    for (const row of Array.from({ length: rows }, (_, i) => H.slots.find((s) => s.row === i && s.j === 0)).filter(Boolean)) {
+      const pts = [];                                                       // rail de garage : virage, rail d'alimentation, virage, rangée
+      for (let l = 0; l <= row.tot; l += 1.5) { this.storePos(row, l, P); pts.push(new THREE.Vector3(P.x, -0.62, P.z)); }
+      this.storePos(row, row.tot, P); pts.push(new THREE.Vector3(P.x, -0.62, P.z));
+      const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.min(300, pts.length * 3), 0.06, 5), M.steel);
+      this.own.push(t.geometry); hg.add(t);
+    }
+    const u = [];                                                           // virage de retour vers la ligne
+    for (let l = 0; l <= q; l += q / 8) u.push(new THREE.Vector3(X0 + R - R * Math.sin(l / R), -0.62, sf - R + R * Math.cos(l / R)));
+    const tu = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(u), 24, 0.06, 5), M.steel);
+    this.own.push(tu.geometry); hg.add(tu);
+  }
+  hp(out, x, z) { return this.hall.hg.localToWorld(out.set(x, -0.6, z)); }
+  storePos(s, l, o) {                                                        // entrée : ligne → virage → rail d'alimentation → virage → rangée
+    const { R, sf, X0 } = this.hall, q = s.q;
+    if (l < q) { const a = l / R; o.x = X0 + R - R * Math.cos(a); o.z = sf + R - R * Math.sin(a); o.hx = Math.sin(a); o.hz = -Math.cos(a); }
+    else if (l < q + s.Lf) { o.x = X0 + R + (l - q); o.z = sf; o.hx = 1; o.hz = 0; }
+    else if (l < 2 * q + s.Lf) { const a = (l - q - s.Lf) / R; o.x = s.xr - R + R * Math.sin(a); o.z = sf - R + R * Math.cos(a); o.hx = Math.cos(a); o.hz = -Math.sin(a); }
+    else { o.x = s.xr; o.z = sf - R - (l - 2 * q - s.Lf); o.hx = 0; o.hz = -1; }
+    return o;
+  }
+  outPos(s, m, o) {                                                          // sortie : rangée → virage → rail d'alimentation → virage → ligne
+    const { R, sf, X0 } = this.hall, q = s.q;
+    if (m < s.Ld) { o.x = s.xr; o.z = s.zs + m; o.hx = 0; o.hz = 1; }
+    else if (m < s.Ld + q) { const a = (m - s.Ld) / R; o.x = s.xr - R + R * Math.cos(a); o.z = sf - R + R * Math.sin(a); o.hx = -Math.sin(a); o.hz = Math.cos(a); }
+    else if (m < s.Ld + q + s.Lf) { o.x = s.xr - R - (m - s.Ld - q); o.z = sf; o.hx = -1; o.hz = 0; }
+    else { const a = (m - s.Ld - q - s.Lf) / R; o.x = X0 + R - R * Math.sin(a); o.z = sf - R + R * Math.cos(a); o.hx = -Math.cos(a); o.hz = -Math.sin(a); }
+    return o;
+  }
+  counts() {
+    let line = 0, hall = 0, moving = 0;
+    for (const o of this.veh) { if (!o.st || o.st === "line") line++; else if (o.st === "stored") hall++; else moving++; }
+    return { line, hall, moving, total: this.veh.length };
+  }
+  setMode(m) { if (!this.hall) return false; this.mode = this.mode === m ? "off" : m; this.relT = 0; return true; }
+  toHall(o) {
+    const s = this.hall.slots.find((x) => !x.o); if (!s) return;
+    s.o = o; o.slot = s; o.st = "in"; o.lam = 0; o.hd = Math.PI;
+    this.storePos(s, 0, (this._hp ||= { x: 0, z: 0, hx: 0, hz: 0 })); this.hp(_w, this._hp.x, this._hp.z);
+    o.dy = o.g.position.y - _w.y;
+  }
+  mergeFree() {
+    const lp = this.loopLen, clr = this.T.kind === "cabin" ? 9 : 5.5;      // dégagement nécessaire de part et d'autre
+    for (const q of this.veh) { if (q.st && q.st !== "line") continue; const du = (q.u - this.uMerge + lp) % lp; if (du < clr || du > lp - clr) return false; }
+    return true;
+  }
+  toLine(o) {
+    o.st = "line"; o.u = this.uMerge; o.slot = null;
+    const yL = this.at(_w, this.sMerge, -1).y - 0.6 * (1 - sm(this.apexDist(this.uMerge) / 26));
+    o.dy = o.g.position.y - yL;
+  }
+  hallStep(o, dt) {
+    const s = o.slot, P = (this._hp ||= { x: 0, z: 0, hx: 0, hz: 0 }), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    if (o.st === "stored") { this.anim(o, 0, 1, dt); return; }
+    if (o.st === "wait") { this.anim(o, 0, 1, dt); if (this.mergeFree()) this.toLine(o); return; }
+    const vh = 1.9 * this.v;                                               // lent : on voit les véhicules rentrer un par un
+    if (o.st === "in") { o.lam = Math.min(s.tot, o.lam + vh * dt); this.storePos(s, o.lam, P); }
+    else { o.vr = Math.min(1, o.vr + dt * 0.4); o.lam = Math.min(s.tot, o.lam + vh * o.vr * dt); this.outPos(s, o.lam, P); }
+    o.hd += Math.max(-2 * dt, Math.min(2 * dt, wrap(Math.atan2(P.hx, P.hz) - o.hd)));   // le véhicule tourne en douceur
+    const g = o.g; this.hp(g.position, P.x, P.z);
+    g.position.y += o.dy * (1 - sm(o.lam / 8));
+    this.hp(_w, P.x + Math.sin(o.hd), P.z + Math.cos(o.hd));
+    g.lookAt(_w.x, g.position.y, _w.z);
+    this.anim(o, 0, 1, dt);
+    if (o.lam >= s.tot) o.st = o.st === "in" ? "stored" : "wait";
+  }
+  releaseStep(dt) {                                                        // sortie : un véhicule toutes les quelques secondes
+    this.relT -= dt * this.v;
+    if (this.relT > 0 || this.veh.some((o) => o.st === "wait")) return;
+    const s = this.hall.outOrder.find((x) => x.o && x.o.st === "stored"); if (!s) return;
+    const o = s.o; s.o = null; o.st = "out"; o.lam = 0; o.vr = 0; o.dy = 0; this.relT = 8;
+  }
+  restoreStored(n) {                                                       // chargement d'une sauvegarde : n véhicules déjà au hangar
+    if (!this.hall) return;
+    const P = (this._hp ||= { x: 0, z: 0, hx: 0, hz: 0 });
+    for (let i = 0; i < Math.min(n, this.veh.length); i++) {
+      const o = this.veh[i], s = this.hall.slots[i];
+      s.o = o; o.slot = s; o.st = "stored"; o.hd = Math.PI; o.lam = s.tot; o.dy = 0;
+      this.storePos(s, s.tot, P); this.hp(o.g.position, P.x, P.z); this.hp(_w, P.x, P.z - 1); o.g.lookAt(_w.x, o.g.position.y, _w.z);
+      this.anim(o, 0, 1, 1);
     }
   }
 
@@ -243,10 +367,11 @@ export class Lift {
     const lp = this.loopLen;
     let best = null, bd = 99;
     for (const o of this.veh) {                        // véhicule le plus proche du sommet du demi-tour de départ
+      if (o.st && o.st !== "line") continue;
       const dl = k === "belt" ? o.u : ((o.u - this.uBottom + lp + 8) % lp) - 8;
       if (dl >= -8 && dl <= 14 && Math.abs(dl) < bd) { bd = Math.abs(dl); best = o; }
     }
-    return best ? { o: best } : { why: "Attends le prochain véhicule." };
+    return best ? { o: best } : { why: this.hall && this.counts().hall ? "Les véhicules sont au hangar : sors-les depuis le pupitre (E)." : "Attends le prochain véhicule." };
   }
   rideEye(o, out) {
     const k = this.T.kind;
@@ -308,8 +433,10 @@ export class Lift {
     } else {                                       // boucle continue
       const loop = this.loopLen;
       for (const o of this.veh) {
+        if (o.st && o.st !== "line") { this.hallStep(o, dt); continue; }   // véhicule en route vers / dans le hangar
         const d = k === "belt" ? 99 : this.apexDist(o.u);
         const f = T.detach ? 0.16 + 0.84 * sm(d / 30) : 1;                // débrayable : ralentit en gare
+        const u0 = o.u;
         o.u = (o.u + sp * f * dt) % loop;
         if (k === "belt") this.put(o.g, o.u, 0, 1); else this.place(o.g, o.u);
         if (k === "chair" || k === "cabin") {
@@ -317,6 +444,13 @@ export class Lift {
           if (det) o.g.position.y -= 0.6 * det;
           this.anim(o, near > 0.6 ? 1 : 0, det, dt);                       // barre relevée, portes ouvertes en gare
         }
+        if (o.dy) { o.g.position.y += o.dy; o.dy *= Math.exp(-4 * dt); if (Math.abs(o.dy) < 0.005) o.dy = 0; }
+        if (this.hall && this.mode === "store" && u0 < this.uDiv && o.u >= this.uDiv) this.toHall(o);   // aiguillage vers le hangar
+      }
+      if (this.hall && this.mode !== "off") {
+        if (this.mode === "unstore") this.releaseStep(dt);
+        const cn = this.counts();
+        if ((this.mode === "store" && cn.line === 0 && cn.moving === 0) || (this.mode === "unstore" && cn.hall === 0 && cn.moving === 0)) this.mode = "off";
       }
       for (const t of this.tags) {                                         // repères : le câble défile à pleine vitesse
         t.u = (t.u + sp * dt) % loop;
@@ -329,6 +463,6 @@ export class Lift {
     this.markers.forEach((m, i) => { m.visible = this.selected; m.position.y = m.userData.y + Math.sin(time * 3 + i) * 0.6; });
   }
 
-  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct }; }
+  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0 }; }
   dispose() { this.own.forEach((g) => g.dispose()); }
 }
