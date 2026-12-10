@@ -204,10 +204,10 @@ function toast(msg) {
   toastEl.textContent = msg; toastEl.classList.remove("hidden");
   clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.add("hidden"), 3500);
 }
-function addLift(key, a, b, run = false, sp = 100) {
+function addLift(key, a, b, run = false, sp = 100, sto = 0) {
   counters[key] = (counters[key] || 0) + 1;
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
-  l.running = run; l.speedPct = sp; scene.add(l.group); lifts.push(l);
+  l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
   return l;
 }
 function removeLift(l) { scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
@@ -282,6 +282,19 @@ function refreshUI() {
   $("lp-len").textContent = Math.round(l.L) + " m";
   $("lp-speed").textContent = `${(T.speed * l.v).toFixed(1)} m/s (max ${T.speed})`;
   $("lp-reset").classList.toggle("hidden", !l.emergency);
+  const run = l.running && !l.emergency;
+  $("led-run").classList.toggle("on", run); $("led-stop").classList.toggle("on", !run && !l.emergency); $("led-emerg").classList.toggle("on", l.emergency);
+  $("lp-pct").textContent = l.speedPct + " %";
+  $("lp-hall").classList.toggle("hidden", !l.hall);
+  if (l.hall) {
+    const c = l.counts();
+    $("lp-hallinfo").textContent = `En ligne : ${c.line} · En déplacement : ${c.moving} · Au hangar : ${c.hall} / ${c.total}`
+      + (l.mode === "store" ? " — rangement en cours" : l.mode === "unstore" ? " — sortie en cours" : "") + (l.mode !== "off" && !run ? " (remontée à l'arrêt : démarre-la)" : "");
+    $("lp-store").classList.toggle("on", l.mode === "store"); $("lp-unstore").classList.toggle("on", l.mode === "unstore");
+    $("lp-store").textContent = l.mode === "store" ? "Annuler le rangement" : "Ranger les véhicules";
+    $("lp-unstore").textContent = l.mode === "unstore" ? "Annuler la sortie" : "Sortir les véhicules";
+    $("lp-store").disabled = l.mode !== "store" && c.line === 0 && c.moving === 0; $("lp-unstore").disabled = l.mode !== "unstore" && c.hall === 0 && c.moving === 0;
+  }
 }
 setInterval(refreshUI, 250);
 
@@ -290,6 +303,12 @@ $("lp-stop").onclick = () => { if (selected) selected.running = false; };
 $("lp-emerg").onclick = () => { if (selected) selected.emergency = true; };
 $("lp-reset").onclick = () => { if (selected) { selected.emergency = false; selected.running = false; } };
 $("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
+const hallMode = (m) => { const l = selected; if (!l?.hall) return; if (l.mode === "off" && !(l.running && !l.emergency)) toast("Démarre la remontée : le câble tourne et les véhicules rentrent (ou sortent) un par un."); l.setMode(m); refreshUI(); };
+$("lp-store").onclick = () => hallMode("store");
+$("lp-unstore").onclick = () => hallMode("unstore");
+document.querySelectorAll("[data-pct]").forEach((b) => (b.onclick = () => { if (selected) { selected.speedPct = +b.dataset.pct; $("lp-range").value = selected.speedPct; refreshUI(); } }));
+$("lp-start").addEventListener("click", refreshUI); $("lp-stop").addEventListener("click", refreshUI); $("lp-emerg").addEventListener("click", refreshUI); $("lp-reset").addEventListener("click", refreshUI);
+$("lp-range").addEventListener("input", refreshUI);
 $("lp-del").onclick = () => { const l = selected; if (l) { select(null); removeLift(l); refreshUI(); } };
 $("lp-close").onclick = () => (consoleOpen ? closeConsole() : select(null));
 for (const [key, T] of Object.entries(TYPES)) {
@@ -341,12 +360,12 @@ function updateSkis() {
   skiRig.rotation.set(tilt, yaw, 0);
 }
 function nearby() {
-  let con = null, st = null, bd = 3.4, sd = 16;
+  let con = null, st = null, cpos = null, bd = 3.4, sd = 16;
   for (const l of lifts) {
-    for (const c of l.cons) { const d = Math.hypot(player.x - c.x, player.z - c.z); if (d < bd) { bd = d; con = l; } }
+    for (const c of l.cons) { const d = Math.hypot(player.x - c.x, player.z - c.z); if (d < bd) { bd = d; con = l; cpos = c; } }
     const d = Math.hypot(player.x - l.A.x, player.z - l.A.z); if (d < sd) { sd = d; st = l; }
   }
-  return { con, st };
+  return { con, st, cpos };
 }
 function openConsole(l) {
   consoleOpen = true; select(l); $("liftpanel").classList.add("console");
@@ -361,8 +380,13 @@ function onE() {
   if (mode !== "fps" || ride) return;
   if (consoleOpen) return closeConsole();
   if (overlayOpen()) return;
-  const { con } = nearby();
-  if (con) openConsole(con); else toast("Approche-toi d'un pupitre de commande, dans une gare (à côté des véhicules).");
+  const { con, cpos } = nearby();
+  if (con) {
+    openConsole(con);                                 // la caméra se tourne vers le pupitre
+    const dx = cpos.x - camera.position.x, dz = cpos.z - camera.position.z, dy = height(cpos.x, cpos.z) + 1.2 - camera.position.y;
+    player.yaw = Math.atan2(-dx, -dz); player.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
+  } else toast("Approche-toi d'un pupitre de commande, dans une gare (à côté des véhicules).");
 }
 function tryBoard() {
   if (mode !== "fps" || ride || overlayOpen()) return;
@@ -414,7 +438,7 @@ function startGame(data) {
   buildWorld(worldSeed); clearLifts(); endBuild(); skis = false; vel.x = vel.z = 0;
   gameMin = data?.min ?? 8 * 60;
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp); }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0); }
   refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
