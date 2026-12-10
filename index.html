@@ -83,20 +83,39 @@
   <aside id="liftpanel" class="liftpanel hidden">
     <header class="lp-head"><h2 id="lp-name"></h2><button id="lp-close" class="icon-btn" title="Fermer">✕</button></header>
     <p class="empty" id="lp-type"></p>
+    <div class="leds">
+      <span class="led" id="led-run"><i></i>Marche</span>
+      <span class="led" id="led-stop"><i></i>Arrêt</span>
+      <span class="led" id="led-emerg"><i></i>Urgence</span>
+    </div>
     <dl>
       <dt>État</dt><dd id="lp-status"></dd>
       <dt>Débrayable</dt><dd id="lp-detach"></dd>
       <dt>Longueur</dt><dd id="lp-len"></dd>
       <dt>Vitesse</dt><dd id="lp-speed"></dd>
     </dl>
-    <label class="range">Vitesse de consigne <input type="range" id="lp-range" min="20" max="100" value="100"></label>
-    <div class="row">
-      <button id="lp-start" class="btn">Démarrer</button>
-      <button id="lp-stop" class="btn">Arrêter</button>
-      <button id="lp-emerg" class="btn danger">Arrêt d'urgence</button>
-      <button id="lp-reset" class="btn hidden">Réarmer</button>
-      <button id="lp-del" class="btn ghost">Démolir</button>
+    <label class="range">Vitesse de consigne : <b id="lp-pct">100 %</b> <input type="range" id="lp-range" min="20" max="100" value="100"></label>
+    <div class="presets">
+      <button class="btn mini" data-pct="25">25 %</button><button class="btn mini" data-pct="50">50 %</button>
+      <button class="btn mini" data-pct="75">75 %</button><button class="btn mini" data-pct="100">100 %</button>
     </div>
+    <div class="row">
+      <button id="lp-start" class="btn go">▶ Démarrer</button>
+      <button id="lp-stop" class="btn halt">■ Arrêter</button>
+    </div>
+    <div class="row">
+      <button id="lp-emerg" class="btn danger wide">⚠ Arrêt d'urgence</button>
+      <button id="lp-reset" class="btn wide hidden">Réarmer la remontée</button>
+    </div>
+    <section id="lp-hall" class="hallbox hidden">
+      <h3>Hangar</h3>
+      <p class="empty" id="lp-hallinfo"></p>
+      <div class="row">
+        <button id="lp-store" class="btn">Ranger les véhicules</button>
+        <button id="lp-unstore" class="btn">Sortir les véhicules</button>
+      </div>
+    </section>
+    <div class="row"><button id="lp-del" class="btn ghost">Démolir</button></div>
   </aside>
   <div id="toast" class="toast hidden"></div>
   <div id="prompt" class="prompt hidden"></div>
