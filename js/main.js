@@ -136,35 +136,15 @@ function drawMap() {
 }
 
 /* ---------- Vue à pied (touche C) ---------- */
-const player = { x: 0, z: 40, yaw: 0, pitch: 0, skis: false };
+const player = { x: 0, z: 40, yaw: 0, pitch: 0 };
 const keys = new Set();
 let mode = "orbit", playing = false;
-let ride = null, pending = null, deskOpen = null;       // trajet en cours, embarquement en attente, pupitre ouvert
-const _seat = new THREE.Vector3();
-
-/* skis visibles au sol, devant le joueur */
-const skis = new THREE.Group();
-{
-  const m = new THREE.MeshStandardMaterial({ color: 0x0f2a5c, roughness: 0.4 }), w = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-  for (const sx of [-0.2, 0.2]) {
-    const s = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 1.7), m); s.position.set(sx, 0.03, -0.5);
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.25), w); t.position.set(sx, 0.035, -1.25);
-    skis.add(s, t);
-  }
-  skis.visible = false; scene.add(skis);
-}
-/* sol du joueur : le quai des gares ouvertes est surélevé */
-function groundY(x, z) {
-  for (const l of lifts) for (const st of l.stations) {
-    if (st.platY == null) continue;
-    const dx = x - st.p.x, dz = z - st.p.z, lx = dx * st.c - dz * st.s, lz = dx * st.s + dz * st.c;
-    if (Math.abs(lx) < st.hw && Math.abs(lz) < st.hd) return st.platY;
-  }
-  return height(x, z);
-}
+let skis = false, ride = null, consoleOpen = false;
+const vel = { x: 0, z: 0 }, eye = new THREE.Vector3(), fwd = new THREE.Vector3();
+const lock = () => { try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch {} };
 const overlays = [$("tablet"), $("map")];
-const overlayOpen = () => overlays.some((o) => !o.classList.contains("hidden"));
-function closeAll() { overlays.forEach((o) => o.classList.add("hidden")); }
+const overlayOpen = () => consoleOpen || overlays.some((o) => !o.classList.contains("hidden"));
+function closeAll() { overlays.forEach((o) => o.classList.add("hidden")); closeConsole(false); }
 function toggle(el) {
   const was = !el.classList.contains("hidden");
   closeAll();
@@ -182,10 +162,7 @@ function enterFps() {
   canvas.requestPointerLock?.();
 }
 function exitFps() {
-  mode = "orbit";
-  ride = null; pending = null;
-  if (deskOpen) { deskOpen = null; select(null); }
-  skis.visible = false;
+  mode = "orbit"; ride = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false;
   document.exitPointerLock?.();
   const g = height(player.x, player.z);
   controls.enabled = true;
@@ -194,99 +171,29 @@ function exitFps() {
 }
 const toggleCam = () => { if (!playing) return; closeAll(); mode === "orbit" ? enterFps() : exitFps(); };
 function walk(dt) {
-  const sp = (player.skis ? (keys.has("shift") ? 10 : 4.5) : keys.has("shift") ? 18 : 7) * dt;
+  const run = keys.has("shift"), sp = skis ? (run ? 9 : 5) : run ? 18 : 7;
   const f = (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
   const r = (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("q") || keys.has("a") || keys.has("arrowleft") ? 1 : 0);
-  player.x = Math.max(-LIM, Math.min(LIM, player.x + (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp));
-  player.z = Math.max(-LIM, Math.min(LIM, player.z + (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp));
-  const gy = groundY(player.x, player.z) + 1.7;
+  let dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp, dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp;
+  if (skis) {                                      // skis aux pieds : la pente te fait glisser
+    const e = 1.5, gx = (height(player.x + e, player.z) - height(player.x - e, player.z)) / (2 * e), gz = (height(player.x, player.z + e) - height(player.x, player.z - e)) / (2 * e);
+    vel.x -= gx * 9 * dt; vel.z -= gz * 9 * dt;
+    const damp = Math.exp(-0.35 * dt); vel.x *= damp; vel.z *= damp;
+    const v = Math.hypot(vel.x, vel.z); if (v > 16) { vel.x *= 16 / v; vel.z *= 16 / v; }
+    dx += vel.x; dz += vel.z;
+  } else vel.x = vel.z = 0;
+  player.x = Math.max(-LIM, Math.min(LIM, player.x + dx * dt));
+  player.z = Math.max(-LIM, Math.min(LIM, player.z + dz * dt));
+  const gy = height(player.x, player.z) + 1.7;
   camera.position.set(player.x, camera.position.y + (gy - camera.position.y) * Math.min(1, dt * 12), player.z);
   camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
 }
-
-/* ---------- Pupitre, skis, embarquement (vue à pied) ---------- */
-const NEEDS_SKIS = ["chair", "surface", "belt"];
-function findNearby() {
-  let best = null, bd = Infinity;
-  for (const l of lifts) for (const st of l.stations) {
-    for (const [type, v, r] of [["desk", st.desk, 2.5], ["load", st.load, 3.2]]) {
-      const d = Math.hypot(player.x - v.x, player.z - v.z);
-      if (d < r && d < bd) { bd = d; best = { type, l, st }; }
-    }
-  }
-  return best;
-}
-function openDesk(l) { select(l); deskOpen = l; document.exitPointerLock?.(); keys.clear(); }
-function closeDesk() { deskOpen = null; select(null); canvas.requestPointerLock?.(); }
-function startRide(l, st, o) {
-  ride = { l, o, from: st.end }; pending = null;
-  player.yaw = l.headingOf(o) + Math.PI; player.pitch = 0;
-  toast(`Tu es à bord : ${l.name}. Regarde autour de toi, tu descendras automatiquement.`);
-}
-function tryBoard(l, st) {
-  const k = l.T.kind;
-  if (NEEDS_SKIS.includes(k) && !player.skis) return toast("Chausse tes skis d'abord (touche K).");
-  const r = l.boardCheck(st);
-  if (r.err) return toast(r.err);
-  if ((k === "tram" || k === "funi") && !l.running) return toast(`${l.name} est à l'arrêt : démarre-la depuis le pupitre.`);
-  if (k === "tram" || k === "funi") return startRide(l, st, r.v);
-  pending = { l, st, o: r.v, t: 0 };
-  toast("Prépare-toi : le prochain véhicule arrive au point d'embarquement.");
-}
-function interact() {
-  if (overlayOpen()) return;
-  if (deskOpen) return closeDesk();
-  if (ride) return toast("Tu ne peux pas descendre en cours de trajet.");
-  if (pending) { pending = null; return toast("Embarquement annulé."); }
-  const n = findNearby();
-  if (!n) return toast("Approche-toi d'un pupitre ou du point bleu d'embarquement.");
-  n.type === "desk" ? openDesk(n.l) : tryBoard(n.l, n.st);
-}
-function toggleSkis() {
-  if (ride) return toast("Tu ne peux pas changer de skis en cours de trajet.");
-  player.skis = !player.skis;
-  toast(player.skis ? "Skis chaussés." : "Skis déchaussés.");
-}
-function updatePending(dt) {
-  const p = pending, l = p.l; p.t += dt;
-  if (!lifts.includes(l) || !l.running || l.emergency || p.t > 60 || Math.hypot(player.x - p.st.load.x, player.z - p.st.load.z) > 7) {
-    pending = null; return toast("Embarquement annulé.");
-  }
-  if (l.distToLoad(p.o, p.st) < 1.5) startRide(l, p.st, p.o);
-}
-function updateRide() {
-  const r = ride;
-  if (!lifts.includes(r.l)) { ride = null; return; }
-  r.l.seat(r.o, _seat);
-  camera.position.copy(_seat); camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
-  player.x = _seat.x; player.z = _seat.z;
-  if (r.l.arrived(r.o, r.from)) {
-    const d = r.l.stations[r.from ? 0 : 1];
-    player.x = d.load.x; player.z = d.load.z;
-    camera.position.set(player.x, groundY(player.x, player.z) + 1.7, player.z);
-    ride = null; toast(`Arrivée à la gare du ${r.from ? "bas" : "haut"}.`);
-  }
-}
-const promptEl = $("prompt");
-let lastPrompt = null;
-function updatePrompt() {
-  let t = "";
-  if (mode === "fps" && !overlayOpen() && !deskOpen) {
-    if (ride) t = "Trajet en cours · souris : regarder";
-    else if (pending) t = "Embarquement : attends le véhicule · E : annuler";
-    else {
-      const n = findNearby();
-      if (n) t = n.type === "desk" ? `E : pupitre de ${n.l.name}` : `E : embarquer (${n.l.name})${NEEDS_SKIS.includes(n.l.T.kind) && !player.skis ? " · skis requis : K" : ""}`;
-    }
-  }
-  if (t !== lastPrompt) { lastPrompt = t; promptEl.textContent = t; promptEl.classList.toggle("hidden", !t); }
-}
 addEventListener("mousemove", (e) => {
   if (mode !== "fps" || document.pointerLockElement !== canvas) return;
-  player.yaw -= e.movementX * 0.0022;
+  if (ride) ride.yawOff = Math.max(-2.4, Math.min(2.4, ride.yawOff - e.movementX * 0.0022)); else player.yaw -= e.movementX * 0.0022;
   player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - e.movementY * 0.0022));
 });
-canvas.addEventListener("click", () => { if (mode === "fps" && !overlayOpen() && !deskOpen && !document.pointerLockElement) canvas.requestPointerLock?.(); });
+canvas.addEventListener("click", () => { if (mode !== "fps") return; if (consoleOpen) closeConsole(); else if (!overlayOpen() && !document.pointerLockElement) lock(); });
 
 /* ---------- Remontées : construction, sélection, contrôle, sauvegarde ---------- */
 const KEY = "skiingfrench-save-v2";
@@ -303,13 +210,8 @@ function addLift(key, a, b, run = false, sp = 100) {
   l.running = run; l.speedPct = sp; scene.add(l.group); lifts.push(l);
   return l;
 }
-function removeLift(l) {
-  if (ride?.l === l) { ride = null; if (mode === "fps") camera.position.y = groundY(player.x, player.z) + 1.7; }
-  if (pending?.l === l) pending = null;
-  if (deskOpen === l) { deskOpen = null; if (mode === "fps") canvas.requestPointerLock?.(); }
-  scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l);
-}
-function clearLifts() { [...lifts].forEach(removeLift); ride = null; pending = null; deskOpen = null; selected = null; nextId = 1; for (const k in counters) delete counters[k]; $("liftpanel").classList.add("hidden"); }
+function removeLift(l) { scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
+function clearLifts() { ride = null; consoleOpen = false; $("liftpanel").classList.remove("console"); [...lifts].forEach(removeLift); selected = null; nextId = 1; for (const k in counters) delete counters[k]; $("liftpanel").classList.add("hidden"); }
 function select(l) {
   if (selected) selected.selected = false;
   selected = l; if (l) { l.selected = true; $("lp-range").value = l.speedPct; }
@@ -389,7 +291,7 @@ $("lp-emerg").onclick = () => { if (selected) selected.emergency = true; };
 $("lp-reset").onclick = () => { if (selected) { selected.emergency = false; selected.running = false; } };
 $("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
 $("lp-del").onclick = () => { const l = selected; if (l) { select(null); removeLift(l); refreshUI(); } };
-$("lp-close").onclick = () => (deskOpen ? closeDesk() : select(null));
+$("lp-close").onclick = () => (consoleOpen ? closeConsole() : select(null));
 for (const [key, T] of Object.entries(TYPES)) {
   const b = document.createElement("button"); b.className = "btn"; b.textContent = T.label; b.title = `${T.min} à ${T.max} m`;
   b.onclick = () => startBuild(key); $("build-types").append(b);
@@ -407,13 +309,112 @@ $("btn-save").onclick = saveGame;
 $("btn-cont").onclick = () => { const d = loadSave(); if (d) startGame(d); };
 $("btn-cont").disabled = !loadSave();
 
+/* ---------- Piéton : skis, pupitre de gare, embarquement ---------- */
+const skiRig = new THREE.Group();
+{
+  const mk = (c, r) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const navy = mk(0x0f2a5c, 0.4), white = mk(0xf4f7fb, 0.5), dark = mk(0x14181f, 0.7);
+  for (const s of [-1, 1]) {
+    const part = (g, m, x, y, z, rx = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.x = rx; skiRig.add(o); };
+    part(new THREE.BoxGeometry(0.1, 0.03, 1.7), navy, s * 0.14, 0.02, -0.9);
+    part(new THREE.BoxGeometry(0.03, 0.032, 1.5), white, s * 0.14, 0.026, -0.9);
+    part(new THREE.BoxGeometry(0.1, 0.03, 0.26), navy, s * 0.14, 0.075, -1.84, 0.5);
+    part(new THREE.BoxGeometry(0.11, 0.22, 0.3), dark, s * 0.14, 0.14, -0.05);
+  }
+  skiRig.rotation.order = "YXZ"; skiRig.visible = false; scene.add(skiRig);
+}
+const SKI_KINDS = ["chair", "surface", "belt"];
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function toggleSkis() {
+  if (mode !== "fps") return toast("Passe en vue à pied (C) pour enfiler tes skis.");
+  if (ride) return toast("Impossible de changer de matériel à bord.");
+  skis = !skis; vel.x = vel.z = 0;
+  toast(skis ? "Skis chaussés : la pente te fait glisser." : "Skis retirés.");
+}
+function updateSkis() {
+  const seated = ride && ride.l.T.kind === "chair";
+  skiRig.visible = skis && (!ride || SKI_KINDS.includes(ride.l.T.kind));
+  if (!skiRig.visible) return;
+  const yaw = camera.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  skiRig.position.set(camera.position.x, camera.position.y - (seated ? 1.8 : 1.7), camera.position.z);
+  const tilt = seated ? 0.25 : Math.atan2(height(camera.position.x + fx * 0.9, camera.position.z + fz * 0.9) - height(camera.position.x - fx * 0.9, camera.position.z - fz * 0.9), 1.8);
+  skiRig.rotation.set(tilt, yaw, 0);
+}
+function nearby() {
+  let con = null, st = null, bd = 3.4, sd = 16;
+  for (const l of lifts) {
+    for (const c of l.cons) { const d = Math.hypot(player.x - c.x, player.z - c.z); if (d < bd) { bd = d; con = l; } }
+    const d = Math.hypot(player.x - l.A.x, player.z - l.A.z); if (d < sd) { sd = d; st = l; }
+  }
+  return { con, st };
+}
+function openConsole(l) {
+  consoleOpen = true; select(l); $("liftpanel").classList.add("console");
+  document.exitPointerLock?.(); keys.clear();
+}
+function closeConsole(relock = true) {
+  if (!consoleOpen) return;
+  consoleOpen = false; $("liftpanel").classList.remove("console"); select(null);
+  if (relock && mode === "fps") lock();
+}
+function onE() {
+  if (mode !== "fps" || ride) return;
+  if (consoleOpen) return closeConsole();
+  if (overlayOpen()) return;
+  const { con } = nearby();
+  if (con) openConsole(con); else toast("Approche-toi d'un pupitre de commande, dans une gare (à côté des véhicules).");
+}
+function tryBoard() {
+  if (mode !== "fps" || ride || overlayOpen()) return;
+  const { st } = nearby();
+  if (!st) return toast("Va dans la gare de départ d'une remontée pour embarquer.");
+  if (SKI_KINDS.includes(st.T.kind) && !skis) return toast("Enfile d'abord tes skis (K).");
+  const r = st.boardAt(player.x, player.z);
+  if (!r.o) return toast(r.why);
+  fwd.set(0, 0, 1).applyQuaternion(r.o.g.quaternion);
+  ride = { l: st, o: r.o, t: 0, from: camera.position.clone(), yawOff: wrapAngle(player.yaw - Math.atan2(-fwd.x, -fwd.z)) };
+  vel.x = vel.z = 0; toast(`Embarquement : ${st.name}`);
+}
+function rideStep(dt) {
+  const { l, o } = ride;
+  if (!lifts.includes(l)) { ride = null; return; }
+  l.rideEye(o, eye);
+  ride.t += dt;
+  const k = Math.min(1, ride.t / 0.7), w = k * k * (3 - 2 * k);
+  camera.position.lerpVectors(ride.from, eye, w);
+  fwd.set(0, 0, 1).applyQuaternion(o.g.quaternion);
+  const yaw = Math.atan2(-fwd.x, -fwd.z) + ride.yawOff;
+  camera.rotation.set(player.pitch, yaw, 0, "YXZ");
+  player.x = camera.position.x; player.z = camera.position.z; player.yaw = yaw;
+  if (ride.t > 1 && l.arrived(o)) {                // arrivée : on descend dans la gare
+    const ex = l.exitFor(o); player.x = ex.x; player.z = ex.z;
+    ride = null; vel.x = vel.z = 0; toast(`Arrivée : ${l.name}. Tu peux skier !`);
+  }
+}
+let lastPrompt = "", lastState = "";
+function updatePrompt() {
+  let t = "", st = "Vue aérienne";
+  if (playing && mode === "fps") {
+    st = ride ? `À bord · ${ride.l.name}` : skis ? "Skis aux pieds" : "À pied";
+    if (!build && !ride && !consoleOpen && !overlayOpen()) {
+      const { con, st: sta } = nearby(), parts = [];
+      if (con) parts.push(`E : pupitre de commande ${con.name}`);
+      if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !skis ? "K : enfiler les skis" : `B : embarquer (${sta.name})`);
+      t = parts.join("   ·   ");
+    }
+  }
+  if (t !== lastPrompt) { lastPrompt = t; $("prompt").textContent = t; $("prompt").classList.toggle("hidden", !t); }
+  if (st !== lastState) { lastState = st; $("state").textContent = st; }
+}
+
 /* ---------- Interface ---------- */
 const menu = $("menu"), hud = $("hud");
 function startGame(data) {
   worldSeed = data?.seed ?? newSeed();
-  buildWorld(worldSeed); clearLifts(); endBuild();
+  buildWorld(worldSeed); clearLifts(); endBuild(); skis = false; vel.x = vel.z = 0;
   gameMin = data?.min ?? 8 * 60;
-  for (const j of data?.lifts || []) addLift(j.t, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp);
+  const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp); }
   refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
@@ -440,9 +441,10 @@ addEventListener("keydown", (e) => {
   if (k === "c") toggleCam();
   else if (k === "m") toggle($("map"));
   else if (k === ",") toggle($("tablet"));
-  else if (k === "e" && mode === "fps") interact();
-  else if (k === "k" && mode === "fps" && !deskOpen) toggleSkis();
-  else if (k === "escape") { if (build) endBuild(); else if (deskOpen) closeDesk(); else closeAll(); }
+  else if (k === "k") toggleSkis();
+  else if (k === "e") onE();
+  else if (k === "b") tryBoard();
+  else if (k === "escape") { if (build) endBuild(); else closeAll(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
@@ -458,7 +460,7 @@ setInterval(() => {
 let lastHelp = "";
 function help() {
   const t = build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
-    ? (document.pointerLockElement || deskOpen ? `ZQSD : marcher · Maj : courir · E : interagir · K : skis (${player.skis ? "chaussés" : "déchaussés"}) · C : vue aérienne · M : carte · , : tablette` : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
+    ? (ride ? "À bord : souris pour regarder · C : vue aérienne" : consoleOpen ? "Pupitre ouvert : clique sur les boutons · E ou clic sur la scène : fermer" : document.pointerLockElement ? "ZQSD : marcher · Maj : courir · K : skis · E : pupitre · B : embarquer · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
     : "ZQSD : déplacer la caméra · Espace / X : monter / descendre · Maj : accélérer · Clic gauche : tourner · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (t !== lastHelp) { $("help").textContent = t; lastHelp = t; }
 }
@@ -476,7 +478,7 @@ buildWorld(newSeed());
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
-  if (mode === "fps") { if (!overlayOpen() && !deskOpen && !ride) walk(dt); }
+  if (mode === "fps") { if (ride) rideStep(dt); else if (!overlayOpen()) walk(dt); updateSkis(); }
   else {
     if (playing && !overlayOpen()) {
       const f = (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
@@ -498,11 +500,7 @@ renderer.setAnimationLoop(() => {
   const c0 = mode === "fps" ? camera.position : controls.target;
   sun.target.position.set(c0.x, 0, c0.z); sun.position.set(c0.x - 160, 220, c0.z + 90);
   lifts.forEach((l) => l.update(dt, clock.elapsedTime));
-  if (mode === "fps") { if (pending) updatePending(dt); if (ride) updateRide(); }
-  skis.visible = mode === "fps" && player.skis && !ride;
-  if (skis.visible) { skis.position.set(player.x, groundY(player.x, player.z), player.z); skis.rotation.y = player.yaw; }
-  updatePrompt();
   if (!$("map").classList.contains("hidden")) drawMap();
-  help();
+  help(); updatePrompt();
   renderer.render(scene, camera);
 });
