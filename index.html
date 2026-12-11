@@ -29,7 +29,7 @@
       <button class="btn" disabled>Options</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
     </nav>
-    <p class="version">Version 0.4 · pistes et skieurs</p>
+    <p class="version">Version 0.5 · tablette, saisons</p>
   </section>
 </main>
 
@@ -39,7 +39,7 @@
     <img src="assets/logo.jpeg" alt="" class="mini-logo">
     <strong class="title">SkiingFrench</strong>
     <span class="chip" id="clock">08:00</span>
-    <span class="chip">Neige fraîche</span>
+    <span class="chip" id="weather">Neige fraîche</span>
     <span class="chip" id="state">Vue aérienne</span>
     <span class="spacer"></span>
     <button id="btn-cam" class="icon-btn" title="Vue à pied (C)">Vue à pied</button>
@@ -49,40 +49,128 @@
     <button id="btn-menu" class="icon-btn" title="Menu">☰</button>
   </header>
   <div id="tablet" class="overlay hidden">
-    <section class="tablet">
-      <header><h2>Tablette de gestion</h2><button class="icon-btn" data-close>Fermer</button></header>
-      <div class="stats">
-        <div class="stat"><b id="st-ski">0</b><span id="st-skisub">Skieurs sur le domaine</span></div>
-        <div class="stat"><b id="st-lifts">0 / 0</b><span>Remontées en service</span></div>
-        <div class="stat"><b id="st-rev">0 €</b><span>Recettes du jour</span></div>
-        <div class="stat"><b>Neige fraîche</b><span>Météo</span></div>
+    <section class="tablet" role="dialog" aria-label="Tablette de gestion">
+      <div class="t-status">
+        <b id="t-clock">08:00</b><span id="t-day">Jour 1 · Lun.</span><span id="t-cheat" class="t-cheat hidden">TRICHE</span>
+        <span class="spacer"></span><span id="t-season">❄ Hiver</span><button class="t-close" data-close>Fermer</button>
       </div>
-      <section class="block">
-        <h3>Remontées mécaniques</h3>
-        <div id="lift-list" class="list"><p class="empty">Aucune remontée construite.</p></div>
-      </section>
-      <section class="block">
-        <h3>Pistes</h3>
-        <div id="piste-list" class="list"><p class="empty">Aucune piste tracée.</p></div>
+      <div class="t-screen">
+        <div class="t-view" data-view="home">
+          <div class="stats">
+            <div class="stat"><b id="st-ski">0</b><span id="st-skisub">Skieurs sur le domaine</span></div>
+            <div class="stat"><b id="st-lifts">0 / 0</b><span>Remontées en service</span></div>
+            <div class="stat"><b id="st-rev">0 €</b><span>Recettes du jour</span></div>
+            <div class="stat"><b id="st-weather">Neige fraîche</b><span>Météo</span></div>
+          </div>
+          <div class="appgrid">
+            <button class="app" data-app="gestion"><i>🕒</i><span>Gestion</span></button>
+            <button class="app" data-app="lifts"><i>🚡</i><span>Remontées</span></button>
+            <button class="app" data-app="pistes"><i>⛷️</i><span>Pistes</span></button>
+            <button class="app" data-app="eq"><i>🛠️</i><span>Équipements</span></button>
+          </div>
+        </div>
+
+        <div class="t-view hidden" data-view="gestion">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Gestion du domaine</h2></header>
+          <section class="block">
+            <h3>Horaires d'ouverture</h3>
+            <p class="empty" id="g-now"></p>
+            <label class="sw"><input type="checkbox" id="g-auto"><i></i><span>Ouverture et fermeture automatiques des remontées</span></label>
+            <label class="range">Ouverture : <b id="g-open-t">08:30</b> <input type="range" id="g-open" min="360" max="720" step="30" value="510"></label>
+            <label class="range">Fermeture : <b id="g-close-t">17:00</b> <input type="range" id="g-close" min="840" max="1320" step="30" value="1020"></label>
+          </section>
+          <section class="block">
+            <h3>Jours d'ouverture</h3>
+            <div id="g-days" class="days"></div>
+            <p class="empty">Le week-end attire plus de monde. Un jour fermé : aucun client, et les remontées s'arrêtent si l'automatique est activé.</p>
+          </section>
+          <section class="block">
+            <h3>Remontées</h3>
+            <div class="presets"><button class="btn go" id="g-startall">▶ Tout démarrer</button><button class="btn halt" id="g-stopall">■ Tout arrêter</button></div>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="lifts">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Remontées mécaniques</h2></header>
+          <section class="block">
+            <h3>Mes remontées</h3>
+            <div id="lift-list" class="list"><p class="empty">Aucune remontée construite.</p></div>
+          </section>
+          <section class="block">
+            <h3>Construire une remontée</h3>
+            <div id="build-types" class="grid"></div>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="pistes">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Pistes</h2></header>
+          <section class="block">
+            <h3>Mes pistes</h3>
+            <div id="piste-list" class="list"><p class="empty">Aucune piste tracée.</p></div>
         <div id="piste-build" class="grid"></div>
         <p class="empty">Tracer une piste : choisis sa couleur, puis clique des points sur la montagne (du haut vers le bas), Entrée pour finir. Les skieurs viennent selon le niveau des pistes : débutants (verte), intermédiaires (bleue), bons skieurs (rouge), experts (noire). Une piste doit partir près du sommet d'une remontée en marche.</p>
-      </section>
-      <section class="block">
-        <h3>Équipements</h3>
-        <div id="eq-list" class="list"><p class="empty">Aucun équipement posé.</p></div>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="eq">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Équipements</h2></header>
+          <section class="block">
+            <div id="eq-list" class="list"><p class="empty">Aucun équipement posé.</p></div>
         <div id="eq-build" class="grid"></div>
         <p class="empty">Clique sur la montagne pour poser (plusieurs de suite), Échap pour arrêter.</p>
-      </section>
-      <section class="block">
-        <h3>Construire une remontée</h3>
-        <div id="build-types" class="grid"></div>
-      </section>
-      <section class="block">
-        <h3>Partie</h3>
-        <p class="empty">Montagne <b id="seed">#0</b> : fixe pour toute la partie.</p>
-        <button id="btn-save" class="btn">Enregistrer la partie</button>
-        <p class="empty" id="savedAt"></p>
-      </section>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="appel">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Appel</h2></header>
+          <section class="block phone">
+            <div id="ph-screen" class="ph-screen"><small id="ph-state">Prêt</small><div id="ph-line">Compose un numéro ou un code</div></div>
+            <form id="ph-form" autocomplete="off">
+              <input id="ph-input" type="text" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="Numéro ou code" maxlength="24">
+              <button class="btn go" id="ph-call" type="submit">📞 Appeler</button>
+            </form>
+            <h3>Derniers appels</h3>
+            <div id="ph-log" class="list"><p class="empty">Aucun appel.</p></div>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="reglages">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Réglages</h2></header>
+          <section class="block">
+            <h3>Couleur de la tablette</h3>
+            <div id="s-colors" class="swatches"></div>
+            <label class="range">Couleur perso : <input type="color" id="s-color" value="#2f6fb8"></label>
+          </section>
+          <section class="block">
+            <h3>Mode triche</h3>
+            <label class="sw"><input type="checkbox" id="s-cheat"><i></i><span>Activer le mode triche</span></label>
+            <div id="cheats" class="hidden">
+              <p class="empty">Vitesse du temps :</p>
+              <div class="presets" id="c-speed"><button class="btn mini" data-ts="1">×1</button><button class="btn mini" data-ts="5">×5</button><button class="btn mini" data-ts="20">×20</button><button class="btn mini" data-ts="60">×60</button></div>
+              <div class="grid">
+                <button class="btn" id="c-hour">+1 heure</button>
+                <button class="btn" id="c-day">Jour suivant</button>
+                <button class="btn" id="c-crowd">+50 clients</button>
+                <button class="btn" id="c-empty">Vider le domaine</button>
+                <button class="btn" id="c-season">Changer de saison</button>
+                <button class="btn" id="c-runall">Tout démarrer</button>
+              </div>
+            </div>
+          </section>
+          <section class="block">
+            <h3>Partie</h3>
+            <p class="empty">Montagne <b id="seed">#0</b> : fixe pour toute la partie.</p>
+            <button id="btn-save" class="btn">Enregistrer la partie</button>
+            <p class="empty" id="savedAt"></p>
+          </section>
+        </div>
+      </div>
+      <nav class="t-dock">
+        <button data-app="appel"><i>📞</i><span>Appel</span></button>
+        <button id="dock-map"><i>🗺️</i><span>Carte</span></button>
+        <button data-app="reglages"><i>⚙️</i><span>Réglages</span></button>
+      </nav>
+      <button class="t-homebar" id="t-homebar" aria-label="Accueil"></button>
     </section>
   </div>
   <div id="map" class="overlay hidden">
