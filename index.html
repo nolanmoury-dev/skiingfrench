@@ -29,7 +29,7 @@
       <button class="btn" disabled>Options</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
     </nav>
-    <p class="version">Version 0.3 · vue à pied</p>
+    <p class="version">Version 0.4 · pistes et skieurs</p>
   </section>
 </main>
 
@@ -52,14 +52,20 @@
     <section class="tablet">
       <header><h2>Tablette de gestion</h2><button class="icon-btn" data-close>Fermer</button></header>
       <div class="stats">
-        <div class="stat"><b>0</b><span>Skieurs sur le domaine</span></div>
+        <div class="stat"><b id="st-ski">0</b><span id="st-skisub">Skieurs sur le domaine</span></div>
         <div class="stat"><b id="st-lifts">0 / 0</b><span>Remontées en service</span></div>
-        <div class="stat"><b>0 €</b><span>Recettes du jour</span></div>
+        <div class="stat"><b id="st-rev">0 €</b><span>Recettes du jour</span></div>
         <div class="stat"><b>Neige fraîche</b><span>Météo</span></div>
       </div>
       <section class="block">
         <h3>Remontées mécaniques</h3>
         <div id="lift-list" class="list"><p class="empty">Aucune remontée construite.</p></div>
+      </section>
+      <section class="block">
+        <h3>Pistes</h3>
+        <div id="piste-list" class="list"><p class="empty">Aucune piste tracée.</p></div>
+        <div id="piste-build" class="grid"></div>
+        <p class="empty">Tracer une piste : choisis sa couleur, puis clique des points sur la montagne (du haut vers le bas), Entrée pour finir. Les skieurs viennent selon le niveau des pistes : débutants (verte), intermédiaires (bleue), bons skieurs (rouge), experts (noire). Une piste doit partir près du sommet d'une remontée en marche.</p>
       </section>
       <section class="block">
         <h3>Construire une remontée</h3>
@@ -117,6 +123,7 @@
     </section>
     <div class="row"><button id="lp-del" class="btn ghost">Démolir</button></div>
   </aside>
+  <div id="pbar" class="pbar hidden"><span id="pbar-t"></span><button id="pbar-ok" class="btn go">Terminer</button><button id="pbar-no" class="btn ghost">Annuler</button></div>
   <div id="toast" class="toast hidden"></div>
   <div id="prompt" class="prompt hidden"></div>
   <footer class="help" id="help"></footer>
