@@ -130,3 +130,15 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .liftpanel.console .btn { font-size: 20px; padding: 12px 14px; }
 .liftpanel.console .btn.mini { font-size: 17px; padding: 8px; }
 .liftpanel.console dl { font-size: 16px; }
+
+/* Pistes et skieurs */
+.prow { display: flex; gap: 6px; align-items: stretch; }
+.prow .pname { flex: 1; display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 2px solid var(--navy); border-radius: 8px;
+  background: var(--ice); color: var(--navy); font: 600 15px var(--font-body); cursor: pointer; text-align: left; }
+.prow .pname:hover { background: var(--blue); color: var(--white); }
+.prow .pname i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--white); outline: 1px solid var(--black); margin-right: 8px; vertical-align: -1px; }
+.prow .mini { flex: 0 0 auto; margin: 0; padding: 4px 10px; font-size: 14px; }
+#piste-build .btn { border-width: 3px; }
+.pbar { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 12px;
+  background: var(--black); color: var(--white); border-radius: 12px; border: 2px solid var(--blue); font: 600 15px var(--font-body); z-index: 5; }
+.pbar .btn { font-size: 16px; padding: 8px 14px; margin: 0; }
