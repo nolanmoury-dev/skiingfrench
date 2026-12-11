@@ -1,0 +1,342 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+
+/* ---------- Niveaux de pistes et de skieurs ---------- */
+export const LEVELS = [
+  { name: "verte", css: "#2fae55", c: 0x2fae55 },
+  { name: "bleue", css: "#2f6fb8", c: 0x2f6fb8 },
+  { name: "rouge", css: "#d8323b", c: 0xd8323b },
+  { name: "noire", css: "#14181f", c: 0x1b1f27 },
+];
+export const SKILLS = ["Débutant", "Intermédiaire", "Bon skieur", "Expert"];
+const SLOPE_MAX = [0.15, 0.25, 0.38, 9];                 // pente moyenne conseillée par couleur
+export const levelForSlope = (s) => SLOPE_MAX.findIndex((m) => s <= m);
+
+const DS = 3, PW = 14;                                    // pas d'échantillonnage (m), largeur de piste (m)
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+/* ---------- Piste : tracé lissé, pente, ruban peint sur le terrain, balises ---------- */
+export class Piste {
+  constructor(id, lv, pts, h, n) {
+    if (h(pts[0].x, pts[0].z) < h(pts[pts.length - 1].x, pts[pts.length - 1].z)) pts = [...pts].reverse();   // départ = point le plus haut
+    Object.assign(this, { id, lv, h, ctrl: pts, n });
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x, 0, p.z)), false, "centripetal");
+    const total = curve.getLength(), N = Math.max(2, Math.ceil(total / DS));
+    this.len = total; this.ds = total / N;
+    this.path = curve.getSpacedPoints(N).map((v) => ({ x: v.x, z: v.z, y: h(v.x, v.z) }));
+    const P = this.path;
+    this.nx = []; this.nz = [];
+    for (let i = 0; i <= N; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(N, i + 1)], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 1;
+      this.nx.push(-dz / d); this.nz.push(dx / d);
+    }
+    const sl = P.map((p, i) => (P[Math.max(0, i - 2)].y - P[Math.min(N, i + 2)].y) / (Math.max(0, i - 2) === Math.min(N, i + 2) ? 1 : (Math.min(N, i + 2) - Math.max(0, i - 2)) * this.ds));
+    this.slope = sl;
+    this.avg = Math.max(0, (P[0].y - P[N].y) / total); this.max = Math.max(...sl);
+    this.group = new THREE.Group();
+    this.rmat = new THREE.MeshBasicMaterial({ color: LEVELS[lv].c, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.pmat = new THREE.MeshStandardMaterial({ color: LEVELS[lv].c, roughness: 0.6 });
+    const pos = [], idx = [], C = 7;                                       // 7 points en travers pour bien épouser le relief
+    P.forEach((p, i) => {
+      for (let c = 0; c < C; c++) { const s = (c / (C - 1) - 0.5) * PW, x = p.x + this.nx[i] * s, z = p.z + this.nz[i] * s; pos.push(x, h(x, z) + 0.5, z); }
+      if (i) for (let c = 0; c < C - 1; c++) { const a = (i - 1) * C + c, b = i * C + c; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    this.ribbon = new THREE.Mesh(g, this.rmat); this.ribbon.renderOrder = 2; this.group.add(this.ribbon);
+    const cyl = new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6); this.geos = [g, cyl];
+    for (let d = 0; d < total; d += 36) {                                  // balises sur le bord gauche
+      const i = Math.min(N, Math.round(d / this.ds)), x = P[i].x + this.nx[i] * (PW / 2 + 0.6), z = P[i].z + this.nz[i] * (PW / 2 + 0.6);
+      const m = new THREE.Mesh(cyl, this.pmat); m.position.set(x, h(x, z) + 1.2, z); this.group.add(m);
+    }
+    const sx = P[0].x + this.nx[0] * (PW / 2 + 1.5), sz = P[0].z + this.nz[0] * (PW / 2 + 1.5), sy = h(sx, sz);   // panneau de départ
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x23272e }));
+    post.position.set(sx, sy + 1.6, sz);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.1, 20), this.pmat);
+    disc.rotation.x = Math.PI / 2; disc.position.set(sx, sy + 3.0, sz);
+    disc.rotation.z = Math.atan2(P[1].x - P[0].x, P[1].z - P[0].z);
+    this.group.add(post, disc); this.geos.push(post.geometry, disc.geometry);
+    this.sign = disc;
+    this.setLevel(lv);
+  }
+  setLevel(lv) {
+    this.lv = lv; this.rmat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
+    this.rmat.opacity = lv === 3 ? 0.42 : 0.5;
+    this.name = `Piste ${LEVELS[lv].name} ${this.n}`;
+  }
+  /* point à l'abscisse d (m), décalé latéralement de off (m) */
+  at(d, off, out) {
+    const f = clamp(d / this.ds, 0, this.path.length - 1.001), i = Math.floor(f), t = f - i, a = this.path[i], b = this.path[i + 1];
+    const nx = lerp(this.nx[i], this.nx[i + 1], t), nz = lerp(this.nz[i], this.nz[i + 1], t);
+    out.x = lerp(a.x, b.x, t) + nx * off; out.z = lerp(a.z, b.z, t) + nz * off; out.s = lerp(this.slope[i], this.slope[i + 1], t);
+    return out;
+  }
+  get start() { return this.path[0]; }
+  get end() { return this.path[this.path.length - 1]; }
+  toJSON() { return { lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
+  dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); }
+}
+
+/* ---------- Silhouette de skieur (géométrie fusionnée, couleurs par sommet) ---------- */
+const JACKETS = [0xd8323b, 0x2f6fb8, 0xf0a020, 0x1fa64a, 0xf4f7fb, 0x8a3fb8, 0x0f2a5c, 0xe8e83a];
+function part(w, h, d, x, y, z, color, rx = 0) {
+  const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); g.translate(x, y, z);
+  const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute("color", new THREE.BufferAttribute(a, 3));
+  return g.toNonIndexed();
+}
+function bodyGeo(jacket, seated, helmet) {
+  const P = 0x1b2230, SKIN = 0xe3b894, SKI = 0x23272e, G = [];
+  if (!seated) {
+    G.push(part(0.2, 0.82, 0.26, -0.13, 0.43, 0, P), part(0.2, 0.82, 0.26, 0.13, 0.43, 0, P));      // jambes
+    G.push(part(0.5, 0.6, 0.3, 0, 1.13, 0, jacket), part(0.12, 0.52, 0.14, -0.32, 1.12, 0.05, jacket), part(0.12, 0.52, 0.14, 0.32, 1.12, 0.05, jacket));
+    G.push(part(0.23, 0.24, 0.24, 0, 1.58, 0, SKIN), part(0.28, 0.14, 0.3, 0, 1.7, 0, helmet));
+    G.push(part(0.1, 0.04, 1.5, -0.13, 0.02, 0.1, SKI), part(0.1, 0.04, 1.5, 0.13, 0.02, 0.1, SKI));
+  } else {                                                                                            // assis : hanche à 0,5 m du repose-pieds
+    G.push(part(0.2, 0.2, 0.55, -0.13, 0.5, 0.28, P), part(0.2, 0.5, 0.2, -0.13, 0.25, 0.5, P), part(0.2, 0.2, 0.55, 0.13, 0.5, 0.28, P), part(0.2, 0.5, 0.2, 0.13, 0.25, 0.5, P));
+    G.push(part(0.5, 0.6, 0.3, 0, 0.85, 0, jacket), part(0.12, 0.5, 0.14, -0.32, 0.8, 0.12, jacket, -0.5), part(0.12, 0.5, 0.14, 0.32, 0.8, 0.12, jacket, -0.5));
+    G.push(part(0.23, 0.24, 0.24, 0, 1.3, 0, SKIN), part(0.28, 0.14, 0.3, 0, 1.42, 0, helmet));
+    G.push(part(0.1, 0.04, 1.4, -0.13, 0.02, 0.9, SKI), part(0.1, 0.04, 1.4, 0.13, 0.02, 0.9, SKI));
+  }
+  const g = mergeGeometries(G); G.forEach((x) => x.dispose()); return g;
+}
+
+/* ---------- Capacités et gabarits des remontées ---------- */
+const SEATS = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6, tc: 8, tk: 1, tapis: 1, tph: 40, funi: 60 };
+const SEATX = { ts2: 0.58, ts4: 0.56, tsd4: 0.56, tsd6: 0.54 };               // écart entre deux places
+const CAP = { tk: 14, tapis: 8, ts2: 22, ts4: 30, tsd4: 40, tsd6: 50, tc: 55, tph: 45, funi: 45 };   // skieurs que la remontée « attire »
+const WEIGHT = [0.3, 0.35, 0.25, 0.1];                                         // part de chaque niveau parmi les clients
+const VMAX = [7, 10, 13, 16];
+const OPEN = 510, CLOSE = 870, LEAVE0 = 960, LEAVE1 = 1080, NIGHT = 1230;      // 8h30 → 14h30 : arrivées ; 16h → 18h : départs ; 20h30 : tout le monde est parti
+const PASS = 45;                                                                // prix du forfait journée (€)
+const _a = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _o = { x: 0, z: 0, s: 0 };
+
+export class Skiers {
+  constructor(scene, h, getLifts, getPistes) {
+    Object.assign(this, { h, getLifts, getPistes, list: [], acc: 0, revenue: 0, queues: new Map(), lastMin: -1 });
+    this.group = new THREE.Group(); scene.add(this.group);
+    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+    this.geo = JACKETS.map((j, i) => ({ stand: bodyGeo(j, false, JACKETS[(i + 3) % JACKETS.length]), seat: bodyGeo(j, true, JACKETS[(i + 3) % JACKETS.length]) }));
+  }
+  clear() { for (const s of this.list) this.group.remove(s.m); this.list = []; this.queues.clear(); this.acc = 0; }
+  dispose() { this.clear(); this.geo.forEach((g) => { g.stand.dispose(); g.seat.dispose(); }); this.mat.dispose(); }
+  get count() { return this.list.length; }
+  byLevel() { const r = [0, 0, 0, 0]; this.list.forEach((s) => r[s.skill]++); return r; }
+  queued(l) { return this.queues.get(l)?.length || 0; }
+  inPiste(p) { return this.list.filter((s) => s.piste === p).length; }
+
+  /* ---- Choix de la clientèle : un niveau vient s'il existe une piste de ce niveau desservie par une remontée en marche ---- */
+  served(p, lifts) { return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
+  attraction(lifts, pistes) {
+    const a = [0, 0, 0, 0];
+    for (const p of pistes) if (this.served(p, lifts)) a[p.lv] = 1;
+    return a;
+  }
+  target(lifts, a) {
+    let cap = 0; for (const l of lifts) if (l.running && !l.emergency) cap += CAP[l.key] || 20;
+    const share = a.reduce((s, v, i) => s + v * WEIGHT[i], 0);
+    return Math.min(200, Math.round(cap * share));
+  }
+
+  spawn(a) {
+    const counts = this.byLevel(), tot = a.reduce((s, v, i) => s + v * WEIGHT[i], 0);
+    if (!tot) return;
+    let r = Math.random() * tot, skill = 0;
+    for (let i = 0; i < 4; i++) { r -= a[i] * WEIGHT[i]; if (r <= 0) { skill = i; break; } }
+    const cap = Math.ceil(this.tgt * (WEIGHT[skill] / tot)) + 1; if (counts[skill] >= cap) return;
+    const x = rnd(-14, 14), z = rnd(12, 30), ji = Math.floor(Math.random() * JACKETS.length);
+    const m = new THREE.Mesh(this.geo[ji].stand, this.mat); m.scale.setScalar(rnd(0.92, 1.06)); m.frustumCulled = true;
+    this.group.add(m);
+    const s = { m, ji, skill, x, z, y: this.h(x, z), yaw: rnd(0, 6.28), st: "choose", t: 0, v: 0, leaveAt: rnd(LEAVE0, LEAVE1), seated: false, wait: 0, seatI: 0, off: 0, ph: rnd(0, 6.28), fq: rnd(0.25, 0.5) };
+    this.list.push(s); this.revenue += PASS;
+  }
+  pose(s, seated) { if (s.seated !== seated) { s.seated = seated; s.m.geometry = seated ? this.geo[s.ji].seat : this.geo[s.ji].stand; } }
+  drop(s) { this.group.remove(s.m); }
+
+  /* ---- Décisions ---- */
+  pistesFor(s, pistes, near) {                               // pistes accessibles à ce niveau, départ proche de near
+    const out = [];
+    for (const p of pistes) {
+      const w = p.lv === s.skill ? 3 : p.lv === s.skill - 1 ? 1 : p.lv < s.skill ? 0.2 : 0;
+      if (!w || (near && Math.hypot(p.start.x - near.x, p.start.z - near.z) > 110)) continue;
+      out.push([p, w]);
+    }
+    return out;
+  }
+  pickLift(s, lifts, pistes) {
+    let best = null, bs = 1e9;
+    for (const l of lifts) {
+      if (!l.running || l.emergency || s.avoid === l) continue;
+      if (!this.pistesFor(s, pistes, l.B).length) continue;
+      const q = this.queues.get(l)?.length || 0, sc = Math.hypot(s.x - l.A.x, s.z - l.A.z) + q * (12 / (SEATS[l.key] > 8 ? 4 : SEATS[l.key] || 1)) + rnd(0, 25);
+      if (sc < bs) { bs = sc; best = l; }
+    }
+    return best;
+  }
+  choose(s, lifts, pistes) {
+    s.avoid = null;
+    if (this.min >= s.leaveAt || this.min < OPEN - 30) { s.st = "leave"; return; }
+    const here = this.pistesFor(s, pistes, s);                // piste qui démarre ici (en haut d'une remontée) ?
+    if (s.atTop && here.length) {
+      let r = Math.random() * here.reduce((a, [, w]) => a + w, 0), pick = here[0][0];
+      for (const [p, w] of here) { r -= w; if (r <= 0) { pick = p; break; } }
+      s.atTop = false; s.piste = pick; s.d = 0; s.v = 1; s.st = "go"; s.goal = { x: pick.start.x, z: pick.start.z, then: "ski" }; return;
+    }
+    const l = this.pickLift(s, lifts, pistes);
+    if (l) { s.lift = l; s.wait = 0; s.st = "go"; s.goal = { lift: l, then: "queue" }; return; }
+    s.t += 1; s.st = "idle"; s.idle = 0;
+  }
+
+  slot(l, i, out) {                                           // place dans la file d'attente
+    const col = i % 5, row = Math.floor(i / 5), f = l.fwd, p = l.perp;
+    out.x = l.A.x - f.x * (4.5 + row * 1.2) + p.x * (col - 2) * 1.0; out.z = l.A.z - f.z * (4.5 + row * 1.2) + p.z * (col - 2) * 1.0;
+    return out;
+  }
+  move(s, tx, tz, sp, dt) {                                    // déplacement vers (tx,tz) ; renvoie la distance restante
+    const dx = tx - s.x, dz = tz - s.z, d = Math.hypot(dx, dz);
+    if (d > 0.05) { const st = Math.min(d, sp * dt); s.x += (dx / d) * st; s.z += (dz / d) * st; s.yaw += wrapA(Math.atan2(dx, dz) - s.yaw) * Math.min(1, dt * 6); }
+    s.y = this.h(s.x, s.z);
+    return d;
+  }
+  seatPos(l, o, s, out) {                                     // position d'une place sur un véhicule
+    const k = l.T.kind;
+    if (k === "chair") { out.set((s.seatI - (s.seatN - 1) / 2) * (SEATX[l.key] || 0.55), -2.8, -0.2).applyQuaternion(o.g.quaternion).add(o.g.position); }
+    else if (k === "cabin" || k === "tram" || k === "funi") out.copy(o.g.position);
+    else { out.copy(o.g.position); out.y = k === "belt" ? o.g.position.y : this.h(out.x, out.z); }
+    return out;
+  }
+
+  /* ---- Remontées : chargement et déchargement ---- */
+  runLifts(dt, lifts) {
+    for (const l of lifts) {
+      const k = l.T.kind, q = this.queues.get(l);
+      for (const o of l.veh) {                                // déchargement
+        if (!o.pax?.length || !l.arrived(o)) continue;
+        o.pax.forEach((s, i) => { s.st = "exit"; s.t = -i * 0.22; s.from = null; s.gone = o; });
+        o.pax = [];
+      }
+      if (!q?.length || !l.running || l.emergency || l.v < 0.05) continue;
+      const n = SEATS[l.key] || 1;
+      for (let vi = 0; vi < l.veh.length; vi++) {
+        const o = l.veh[vi];
+        if (o.st && o.st !== "line") continue;
+        let ok = false;
+        if (k === "tram" || k === "funi") ok = l.dwell > 0 && (vi === 0 ? l.p : l.L - l.p) < 3;
+        else { const lp = l.loopLen, dl = k === "belt" ? o.u : ((o.u - l.uBottom + lp + 8) % lp) - 8; ok = k === "belt" ? dl >= 0 && dl < 2 : dl > -1.5 && dl < 1.5; }
+        if (!ok || (o.pax?.length || 0) >= n) continue;
+        o.pax = o.pax || [];
+        const take = [];
+        for (const s of q) { if (take.length + o.pax.length >= n) break; if (s.ready) take.push(s); else break; }
+        take.forEach((s) => { q.splice(q.indexOf(s), 1); s.st = "board"; s.t = 0; s.veh = o; s.seatN = Math.min(n, 6); s.seatI = o.pax.length; s.sx = s.x; s.sy = s.y; s.sz = s.z; s.lift = l; o.pax.push(s); });
+      }
+    }
+  }
+
+  update(dt, min) {
+    const lifts = this.getLifts(), pistes = this.getPistes();
+    this.min = min;
+    const day = min >= OPEN && min < NIGHT;
+    const a = this.attraction(lifts, pistes);
+    this.tgt = this.target(lifts, a);
+    if (min >= OPEN && min <= CLOSE && this.list.length < this.tgt) {                    // arrivées étalées dans la matinée
+      this.acc += dt * rnd(0.15, 0.4);
+      while (this.acc >= 1) { this.acc--; this.spawn(a); }
+    } else this.acc = 0;
+    if (!day) { if (this.list.length) this.clear(); return; }                              // la nuit : plus personne
+    for (const [l, q] of this.queues) if (!lifts.includes(l)) { q.forEach((s) => (s.st = "choose")); this.queues.delete(l); }
+    this.runLifts(dt, lifts);
+
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const s = this.list[i], m = s.m;
+      if (s.lift && !lifts.includes(s.lift) && (s.st === "queue" || s.st === "board" || s.st === "ride")) { s.st = "choose"; s.veh = null; this.pose(s, false); s.y = this.h(s.x, s.z); }
+      if (min >= NIGHT - 60 && s.st !== "leave" && s.st !== "ride" && s.st !== "board") s.st = "leave";     // dernière heure : tout le monde rentre
+      switch (s.st) {
+        case "choose": this.choose(s, lifts, pistes); break;
+        case "idle": {                                                                    // rien à faire ici : patiente, puis rentre
+          s.idle += dt; if (s.idle > 3) { s.idle = 0; this.choose(s, lifts, pistes); if (s.st === "idle" && ++s.t > 8) s.st = "leave"; }
+          break;
+        }
+        case "go": {
+          const g = s.goal; let tx, tz;
+          if (g.lift) { this.slot(g.lift, (this.queues.get(g.lift)?.length || 0), _o); tx = _o.x; tz = _o.z; } else { tx = g.x; tz = g.z; }
+          if (g.lift && (!lifts.includes(g.lift) || !g.lift.running || g.lift.emergency)) { s.st = "choose"; break; }
+          const d = this.move(s, tx, tz, 3.4, dt);
+          if (d < 1.2) {
+            if (g.then === "queue") { const q = this.queues.get(g.lift) || []; this.queues.set(g.lift, q); q.push(s); s.st = "queue"; s.lift = g.lift; s.ready = false; s.wait = 0; }
+            else { s.st = "ski"; s.d = 0; s.v = 1.5; s.off = rnd(-3, 3); }
+          }
+          break;
+        }
+        case "queue": {
+          const l = s.lift, q = this.queues.get(l); const idx = q ? q.indexOf(s) : -1;
+          if (idx < 0) { s.st = "choose"; break; }
+          this.slot(l, idx, _o); const d = this.move(s, _o.x, _o.z, 2.6, dt);
+          s.ready = idx < SEATS[l.key] + 5 && d < 1.5;                                    // les premiers de la file sont prêts à embarquer
+          s.wait += dt; if (!l.running || l.emergency) s.wait += dt * 2;
+          if (s.wait > 140 && (!l.running || l.emergency || s.wait > 220)) { q.splice(idx, 1); s.avoid = l; s.st = "choose"; }
+          break;
+        }
+        case "board": {
+          const o = s.veh; s.t += dt / 1.0; this.pose(s, true);
+          this.seatPos(s.lift, o, s, _a);
+          const t = clamp(s.t, 0, 1), e = t * t * (3 - 2 * t);
+          s.x = lerp(s.sx, _a.x, e); s.z = lerp(s.sz, _a.z, e); s.y = lerp(s.sy, _a.y, e);
+          if (s.t >= 1) s.st = "ride";
+          this.pose(s, s.lift.T.kind === "chair"); s.yaw = Math.atan2(o.g.position.x - s.x, 0) || s.yaw;
+          break;
+        }
+        case "ride": {
+          const l = s.lift, o = s.veh, k = l.T.kind; this.seatPos(l, o, s, _a);
+          s.x = _a.x; s.y = _a.y; s.z = _a.z;
+          this.pose(s, k === "chair");
+          if (!o.pax?.includes(s)) { s.st = "exit"; s.t = 0; s.from = null; }
+          break;
+        }
+        case "exit": {
+          s.t += dt; if (s.t < 0) { const l = s.lift, o = s.veh; if (l && o) { this.seatPos(l, o, s, _a); s.x = _a.x; s.y = _a.y; s.z = _a.z; } break; }
+          const l = s.lift, ex = l.exitFor() || l.B;
+          if (!s.from) { s.from = { x: s.x, y: s.y, z: s.z }; this.pose(s, false); s.exitX = ex.x + rnd(-2.5, 2.5); s.exitZ = ex.z + rnd(-2.5, 2.5); }
+          const t = clamp(s.t / 1.0, 0, 1), e = t * t * (3 - 2 * t), gy = this.h(s.exitX, s.exitZ);
+          s.x = lerp(s.from.x, s.exitX, e); s.z = lerp(s.from.z, s.exitZ, e); s.y = lerp(s.from.y, gy, e);
+          s.yaw += wrapA(Math.atan2(l.fwd.x, l.fwd.z) - s.yaw) * Math.min(1, dt * 4);
+          if (t >= 1) { s.st = "choose"; s.atTop = true; s.veh = null; s.lift = null; }
+          break;
+        }
+        case "ski": this.ski(s, dt); break;
+        case "leave": {
+          const d = this.move(s, rnd(-1, 1) * 0 + 0, 24, 4.5, dt);
+          if (d < 3) { this.drop(s); this.list.splice(i, 1); continue; }
+          break;
+        }
+      }
+      /* affichage */
+      const vis = !(s.st === "ride" && (s.lift?.T.kind === "cabin" || s.lift?.T.kind === "tram" || s.lift?.T.kind === "funi")) && !(s.st === "board" && s.lift?.T.kind === "cabin" && s.t > 0.8);
+      m.visible = vis;
+      m.position.set(s.x, s.y, s.z);
+      if ((s.st === "ride" || (s.st === "board" && s.seated)) && s.veh) { m.quaternion.copy(s.veh.g.quaternion); if (s.lift.T.kind !== "chair") m.rotation.set(0, s.lift.yaw, 0); }
+      else { _e.set(s.lean || 0, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); }
+    }
+    this.lastMin = min;
+  }
+
+  ski(s, dt) {
+    const p = s.piste; if (!p) { s.st = "choose"; return; }
+    p.at(s.d, 0, _o);
+    const vmax = VMAX[s.skill] * (0.8 + 0.25 * (s.skill === p.lv ? 1 : 0)), tv = clamp(2.6 + _o.s * 34, 2.2, vmax);
+    s.v += (tv - s.v) * Math.min(1, dt * 1.6);
+    s.d += s.v * dt;
+    s.ph += dt * s.fq * (0.6 + s.v * 0.12);
+    const amp = clamp(1.6 + s.skill * 1.1, 1, 5), off = clamp(s.off * 0.97 + Math.sin(s.ph) * amp * (1 - 0.15 * s.skill), -PW / 2 + 1, PW / 2 - 1);
+    p.at(s.d, off, _o);
+    const nx = _o.x, nz = _o.z, dx = nx - s.x, dz = nz - s.z;
+    if (Math.hypot(dx, dz) > 0.01) s.yaw += wrapA(Math.atan2(dx, dz) - s.yaw) * Math.min(1, dt * 8);
+    s.x = nx; s.z = nz; s.y = this.h(nx, nz);
+    s.lean = 0.28 + Math.min(0.2, s.v * 0.012);
+    this.pose(s, false);
+    if (s.d >= p.len - 2) { s.st = "choose"; s.lean = 0; s.piste = null; s.atTop = false; }
+  }
+}
