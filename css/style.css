@@ -142,3 +142,64 @@ html, body { height: 100%; overflow: hidden; background: var(--navy); font-famil
 .pbar { position: absolute; top: 70px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 12px;
   background: var(--black); color: var(--white); border-radius: 12px; border: 2px solid var(--blue); font: 600 15px var(--font-body); z-index: 5; }
 .pbar .btn { font-size: 16px; padding: 8px 14px; margin: 0; }
+
+/* ---------- Tablette façon appareil : animation, écran d'accueil, applications ---------- */
+#tablet.overlay { transition: background .4s; }
+#tablet.hidden { display: grid !important; visibility: hidden; pointer-events: none; background: rgba(0,0,0,0); transition: background .4s, visibility 0s .55s; }
+#tablet .tablet { transition: transform .55s cubic-bezier(.18,.9,.25,1.04), opacity .4s; }
+#tablet.hidden .tablet { transform: translateY(110vh) rotate(-5deg); opacity: .3; }
+.tablet { display: flex; flex-direction: column; overflow: hidden; width: min(880px, 100%); height: min(90vh, 720px); max-height: none; padding: 0; }
+.t-status { display: flex; align-items: center; gap: 14px; padding: 7px 18px; background: var(--black); color: var(--white); font: 600 14px var(--font-body); }
+.t-status b { font: 700 18px var(--font-title); letter-spacing: .04em; }
+.t-status .spacer { flex: 1; }
+.t-cheat { padding: 2px 8px; border-radius: 6px; background: var(--red); color: var(--white); font: 700 12px var(--font-title); letter-spacing: .12em; animation: blink 1.2s infinite; }
+.t-close { border: 1px solid var(--blue); background: var(--navy); color: var(--white); border-radius: 8px; padding: 4px 12px; font: 600 14px var(--font-body); cursor: pointer; }
+.t-close:hover { background: var(--blue); }
+.t-screen { flex: 1; overflow: auto; background: var(--white); }
+.t-view:not(.hidden) { animation: tview .3s ease-out; }
+@keyframes tview { from { opacity: 0; transform: translateX(34px); } to { opacity: 1; transform: none; } }
+.t-apphead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 14px !important; }
+.t-apphead h2 { font: 700 24px var(--font-title); }
+.t-back { border: 0; background: rgba(255,255,255,.16); color: var(--white); border-radius: 999px; padding: 6px 14px; font: 600 15px var(--font-body); cursor: pointer; }
+.t-back:hover { background: rgba(255,255,255,.32); }
+.appgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 18px 10px; padding: 12px 18px 22px; }
+.app, .t-dock button { display: flex; flex-direction: column; align-items: center; gap: 7px; border: 0; background: none; cursor: pointer; font: 600 14px var(--font-body); color: var(--navy); }
+.app i, .t-dock i { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 18px; font-style: normal; font-size: 34px;
+  background: linear-gradient(160deg, var(--blue), var(--navy)); box-shadow: 0 6px 14px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.35); transition: transform .15s; }
+.app:hover i, .t-dock button:hover i { transform: translateY(-3px) scale(1.05); }
+.app:active i, .t-dock button:active i { transform: scale(.94); }
+.t-dock { display: flex; justify-content: center; gap: 30px; padding: 8px 16px 4px; background: var(--ice); border-top: 2px solid var(--navy); }
+.t-dock i { width: 52px; height: 52px; font-size: 26px; border-radius: 15px; }
+.t-dock span { font-size: 12px; }
+.t-homebar { align-self: center; width: 120px; height: 6px; margin: 6px 0 8px; border: 0; border-radius: 999px; background: var(--black); opacity: .75; cursor: pointer; }
+.t-dock, .t-homebar { flex: none; }
+.t-homebar { background: var(--black); }
+.sw { display: flex; align-items: center; gap: 12px; margin: 8px 0; font: 600 15px var(--font-body); color: var(--navy); cursor: pointer; }
+.sw input { position: absolute; opacity: 0; pointer-events: none; }
+.sw i { flex: none; position: relative; width: 50px; height: 28px; border-radius: 999px; background: #b4bfd0; transition: background .2s; }
+.sw i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--white); box-shadow: 0 1px 4px rgba(0,0,0,.4); transition: transform .2s; }
+.sw input:checked + i { background: var(--blue); } .sw input:checked + i::after { transform: translateX(22px); }
+.sw input:focus-visible + i { outline: 3px solid var(--blue); outline-offset: 2px; }
+.range { display: block; margin: 10px 0; font: 600 15px var(--font-body); color: var(--navy); }
+.range input[type=range] { width: 100%; accent-color: var(--blue); }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.days button { padding: 12px 0; border-radius: 10px; border: 2px solid var(--navy); background: var(--ice); color: var(--navy); font: 700 15px var(--font-title); cursor: pointer; }
+.days button.on { background: var(--navy); color: var(--white); }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; }
+.swatches button { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--white); outline: 2px solid var(--black); cursor: pointer; }
+.swatches button.on { outline-width: 4px; outline-color: var(--black); transform: scale(1.1); }
+input[type=color] { width: 56px; height: 34px; border: 2px solid var(--navy); border-radius: 8px; vertical-align: middle; background: none; }
+.phone form { display: flex; gap: 8px; margin: 10px 0 14px; }
+.phone input[type=text] { flex: 1; min-width: 0; padding: 12px 14px; border: 3px solid var(--navy); border-radius: 12px; font: 700 22px var(--font-title); letter-spacing: .08em; text-transform: uppercase; color: var(--navy); }
+.phone .btn { margin: 0; }
+.ph-screen { padding: 18px; border-radius: 16px; background: var(--black); color: var(--white); text-align: center; min-height: 96px; display: grid; place-items: center; gap: 4px; }
+.ph-screen small { color: #8fb0d8; letter-spacing: .1em; text-transform: uppercase; font: 700 13px var(--font-title); }
+.ph-screen div { font: 600 18px var(--font-body); }
+.ph-screen.ring small { color: #5fe08a; animation: blink .8s infinite; }
+#cheats { margin-top: 6px; }
+#c-speed { margin-bottom: 8px; }
+#c-speed .btn.on { background: var(--navy); color: var(--white); }
+@media (max-width: 560px) { .tablet { height: 94vh; } .app i { width: 58px; height: 58px; } .t-dock { gap: 18px; } }
+#tablet.overlay { padding: 62px 12px 62px; }
+.tablet { height: min(calc(100vh - 130px), 700px); }
+@media (max-width: 560px) { .tablet { height: calc(100vh - 124px); } }
