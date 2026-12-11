@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Lift, TYPES } from "./lifts.js";
+import { makeProp } from "./props.js";
+import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
 
 const $ = (id) => document.getElementById(id);
 const SIZE = 1400, SEG = 320, LIM = SIZE / 2 - 8;
@@ -53,7 +55,7 @@ scene.add(sun, sun.target);
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
 const treeGeo = new THREE.ConeGeometry(2.2, 8, 7); treeGeo.translate(0, 4, 0);
 const treeMat = new THREE.MeshStandardMaterial({ color: 0x1f4a47, roughness: 0.9 });
-let terrain = null, trees = null, treePts = [], mapBase = null;
+let terrain = null, trees = null, treePts = [], mapBase = null, treeM0 = null;
 
 function buildWorld(seed) {
   offX = hash(seed, 1.7) * 4000; offZ = hash(seed, 9.3) * 4000;
@@ -95,7 +97,7 @@ function buildWorld(seed) {
     treePts.push([x, z]);
   }
   trees.count = treePts.length;
-  scene.add(trees);
+  scene.add(trees); treeM0 = trees.instanceMatrix.array.slice();
   buildMap();
 }
 
@@ -125,6 +127,10 @@ function drawMap() {
   mctx.drawImage(mapBase, 0, 0, W, W);
   mctx.fillStyle = "rgba(31,74,71,.7)";
   for (const [x, z] of treePts) mctx.fillRect(P(x) - 1, P(z) - 1, 2, 2);
+  mctx.lineWidth = 6; mctx.lineJoin = "round";
+  for (const p of pistes) { mctx.strokeStyle = LEVELS[p.lv].css; mctx.globalAlpha = 0.85; mctx.beginPath(); p.path.forEach((q, i) => (i ? mctx.lineTo(P(q.x), P(q.z)) : mctx.moveTo(P(q.x), P(q.z)))); mctx.stroke(); }
+  mctx.globalAlpha = 1;
+  for (const s of skiers.list) { mctx.fillStyle = LEVELS[s.skill].css; mctx.fillRect(P(s.x) - 2, P(s.z) - 2, 4, 4); }
   mctx.fillStyle = "#0f2a5c"; mctx.strokeStyle = "#fff"; mctx.lineWidth = 3;
   mctx.beginPath(); mctx.arc(P(0), P(0), 8, 0, 7); mctx.stroke(); mctx.fill();
   camera.getWorldDirection(dirV);
@@ -196,6 +202,95 @@ addEventListener("mousemove", (e) => {
 canvas.addEventListener("click", () => { if (mode !== "fps") return; if (consoleOpen) closeConsole(); else if (!overlayOpen() && !document.pointerLockElement) lock(); });
 
 /* ---------- Remontées : construction, sélection, contrôle, sauvegarde ---------- */
+/* ---------- Équipements (modèles : canon à neige, lampadaire) ---------- */
+const EQ = { canon_a_neige: { label: "Canon à neige", yaw: true }, lampadaire_piste_ski: { label: "Lampadaire de piste" } };
+let eqs = [], ebuild = null;
+function addEq(type, x, z, yaw = 0) {
+  const o = makeProp(type); o.position.set(x, height(x, z), z); o.rotation.y = yaw; scene.add(o);
+  const e = { type, x, z, yaw, o }; eqs.push(e); refreshEq(); return e;
+}
+function removeEq(e) { scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); }
+function clearEq() { eqs.forEach((e) => scene.remove(e.o)); eqs = []; refreshEq(); }
+function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; } }
+function startEq(type) {
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
+  const ghost = makeProp(type); ghost.visible = false; ghost.traverse((o) => { if (o.isMesh) o.castShadow = false; }); scene.add(ghost);
+  ebuild = { type, ghost, yaw: 0 }; toast(`${EQ[type].label} : clique pour poser · R : tourner · Échap : arrêter.`);
+}
+function refreshEq() {
+  const box = $("eq-list"); box.replaceChildren();
+  if (!eqs.length) box.innerHTML = '<p class="empty">Aucun équipement posé.</p>';
+  for (const e of eqs) {
+    const r = document.createElement("div"); r.className = "prow";
+    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${EQ[e.type].label}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
+    b.onclick = () => { closeAll(); if (mode === "orbit") { controls.target.set(e.x, height(e.x, e.z), e.z); camera.position.set(e.x + 25, height(e.x, e.z) + 18, e.z + 25); } };
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => removeEq(e);
+    r.append(b, d); box.append(r);
+  }
+}
+for (const [k, v] of Object.entries(EQ)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = v.label; b.onclick = () => startEq(k); $("eq-build").append(b); }
+
+/* ---------- Pistes ---------- */
+let pistes = [], pbuild = null;
+const pcount = [0, 0, 0, 0];
+function clearTrees() {                                  // enlève les sapins sur les pistes
+  if (!trees) return;
+  const arr = trees.instanceMatrix.array; arr.set(treeM0);
+  const pts = pistes.flatMap((p) => p.path);
+  treePts.forEach(([x, z], i) => {
+    if (pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
+  });
+  trees.instanceMatrix.needsUpdate = true;
+}
+function addPiste(lv, pts) {
+  const p = new Piste(nextPiste++, lv, pts, height, ++pcount[lv]);
+  scene.add(p.group); pistes.push(p); clearTrees(); refreshPistes(); return p;
+}
+function removePiste(p) { scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); refreshPistes(); }
+function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.dispose(); }); pistes = []; pcount.fill(0); }
+let nextPiste = 1;
+function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
+function startPiste(lv) {
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); select(null);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: LEVELS[lv].c === 0x1b1f27 ? 0x000000 : LEVELS[lv].c }));
+  line.frustumCulled = false; line.visible = false; scene.add(line);
+  pbuild = { lv, pts: [], line, cur: null };
+  $("pbar").classList.remove("hidden"); pbarText();
+  toast(`Piste ${LEVELS[lv].name} : clique les points du haut vers le bas.`);
+}
+function pbarText() { const n = pbuild.pts.length; $("pbar-t").textContent = `Piste ${LEVELS[pbuild.lv].name} · ${n} point${n > 1 ? "s" : ""} · Entrée : terminer · Échap : annuler`; }
+function pline() {
+  const P = [...pbuild.pts, ...(pbuild.cur ? [pbuild.cur] : [])]; if (P.length < 2) { pbuild.line.visible = false; return; }
+  pbuild.line.geometry.dispose();
+  pbuild.line.geometry = new THREE.BufferGeometry().setFromPoints(P.map((p) => new THREE.Vector3(p.x, height(p.x, p.z) + 1.2, p.z)));
+  pbuild.line.visible = true;
+}
+function finishPiste() {
+  if (!pbuild) return;
+  const pts = pbuild.pts, lv = pbuild.lv;
+  if (pts.length < 2 || Math.hypot(pts[0].x - pts.at(-1).x, pts[0].z - pts.at(-1).z) < 40) { toast("Il faut au moins 2 points, et une piste d'au moins 40 m."); return; }
+  endPbuild();
+  const p = addPiste(lv, pts), want = levelForSlope(p.avg);
+  toast(want === lv ? `${p.name} créée : ${Math.round(p.len)} m, pente moyenne ${Math.round(p.avg * 100)} %.` : `${p.name} : pente moyenne ${Math.round(p.avg * 100)} % (max ${Math.round(p.max * 100)} %), plutôt une piste ${LEVELS[want].name}.`);
+}
+$("pbar-ok").onclick = finishPiste; $("pbar-no").onclick = endPbuild;
+function refreshPistes() {
+  const box = $("piste-list"); box.replaceChildren();
+  if (!pistes.length) box.innerHTML = '<p class="empty">Aucune piste tracée.</p>';
+  for (const p of pistes) {
+    const r = document.createElement("div"); r.className = "prow";
+    const b = document.createElement("button"); b.className = "pname";
+    b.innerHTML = `<span><i style="background:${LEVELS[p.lv].css}"></i>${p.name} · ${Math.round(p.len)} m</span><span>pente ${Math.round(p.avg * 100)} % · ${skiers ? skiers.inPiste(p) : 0} skieur(s)</span>`;
+    b.onclick = () => { closeAll(); if (mode === "orbit") { const m = p.path[p.path.length >> 1]; controls.target.set(m.x, m.y, m.z); camera.position.set(m.x + 90, m.y + 80, m.z + 90); } };
+    const c = document.createElement("button"); c.className = "btn mini"; c.textContent = "Niveau"; c.title = "Changer la couleur";
+    c.onclick = () => { p.setLevel((p.lv + 1) % 4); refreshPistes(); };
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => removePiste(p);
+    r.append(b, c, d); box.append(r);
+  }
+}
+LEVELS.forEach((L, lv) => { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Piste " + L.name; b.style.borderColor = L.css; b.style.color = L.css; b.onclick = () => startPiste(lv); $("piste-build").append(b); });
+let skiers = null;
+
 const KEY = "skiingfrench-save-v2";
 let lifts = [], selected = null, build = null, nextId = 1, worldSeed = 0, lastSig = "";
 const counters = {}, toastEl = $("toast");
@@ -236,6 +331,8 @@ let down = null;
 canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, b: e.button }; });
 let lastMove = 0;
 canvas.addEventListener("pointermove", (e) => {
+  if (ebuild && performance.now() - lastMove > 30) { lastMove = performance.now(); const h = pick(e, [terrain])[0]; if (h) { ebuild.ghost.position.copy(h.point); ebuild.ghost.rotation.y = ebuild.yaw; ebuild.ghost.visible = true; } return; }
+  if (pbuild && performance.now() - lastMove > 50) { lastMove = performance.now(); const h = pick(e, [terrain])[0]; if (h) { pbuild.cur = { x: h.point.x, z: h.point.z }; pline(); } return; }
   if (!build?.a || performance.now() - lastMove < 60) return;
   lastMove = performance.now();
   const h = pick(e, [terrain])[0]; if (!h) return;
@@ -246,6 +343,13 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerup", (e) => {
   if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   if (!playing || mode === "fps" || overlayOpen()) return;
+  if (ebuild) { const h = pick(e, [terrain])[0]; if (h) addEq(ebuild.type, h.point.x, h.point.z, ebuild.yaw); return; }
+  if (pbuild) {
+    const h = pick(e, [terrain])[0]; if (!h) return;
+    const p = { x: h.point.x, z: h.point.z }, l = pbuild.pts.at(-1);
+    if (!l || Math.hypot(p.x - l.x, p.z - l.z) > 8) { pbuild.pts.push(p); pbuild.cur = null; pline(); pbarText(); }
+    return;
+  }
   if (build) {
     const h = pick(e, [terrain])[0]; if (!h) return;
     const p = { x: h.point.x, z: h.point.z };
@@ -319,7 +423,7 @@ for (const [key, T] of Object.entries(TYPES)) {
 const loadSave = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
 function saveGame() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ seed: worldSeed, min: gameMin, lifts: lifts.map((l) => l.toJSON()) }));
+    localStorage.setItem(KEY, JSON.stringify({ seed: worldSeed, min: gameMin, lifts: lifts.map((l) => l.toJSON()), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw]) }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     toast("Partie enregistrée.");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -435,11 +539,13 @@ function updatePrompt() {
 const menu = $("menu"), hud = $("hud");
 function startGame(data) {
   worldSeed = data?.seed ?? newSeed();
-  buildWorld(worldSeed); clearLifts(); endBuild(); skis = false; vel.x = vel.z = 0;
+  buildWorld(worldSeed); clearLifts(); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
   gameMin = data?.min ?? 8 * 60;
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0); }
-  refreshUI();
+  for (const j of data?.pistes || []) addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z })));
+  for (const [t, x, z, y] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y);
+  refreshPistes(); refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
   controls.target.set(0, 10, 0); camera.position.set(80, 60, 110);
@@ -468,22 +574,25 @@ addEventListener("keydown", (e) => {
   else if (k === "k") toggleSkis();
   else if (k === "e") onE();
   else if (k === "b") tryBoard();
-  else if (k === "escape") { if (build) endBuild(); else closeAll(); }
+  else if (k === "enter") finishPiste();
+  else if (k === "r" && ebuild) ebuild.yaw += Math.PI / 4;
+  else if (k === "escape") { if (ebuild) endEbuild(); else if (pbuild) endPbuild(); else if (build) endBuild(); else closeAll(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 addEventListener("blur", () => keys.clear());
 document.addEventListener("click", (e) => e.target.closest?.("button")?.blur());
 addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "f" && !playing && !e.ctrlKey && !e.metaKey) toggleFullscreen(); });
 
-let gameMin = 8 * 60;
+let gameMin = 8 * 60, revenue0 = 0;
 setInterval(() => {
   gameMin = (gameMin + 1) % 1440;
+  if (gameMin === 0 && skiers) skiers.revenue = 0;
   $("clock").textContent = String(Math.floor(gameMin / 60)).padStart(2, "0") + ":" + String(gameMin % 60).padStart(2, "0");
 }, 1000);
 
 let lastHelp = "";
 function help() {
-  const t = build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
+  const t = ebuild ? `Pose : clic = poser · R : tourner · Échap : arrêter` : pbuild ? `Tracé de piste : clic = poser un point (du haut vers le bas) · Entrée : terminer · Échap : annuler` : build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
     ? (ride ? "À bord : souris pour regarder · C : vue aérienne" : consoleOpen ? "Pupitre ouvert : clique sur les boutons · E ou clic sur la scène : fermer" : document.pointerLockElement ? "ZQSD : marcher · Maj : courir · K : skis · E : pupitre · B : embarquer · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
     : "ZQSD : déplacer la caméra · Espace / X : monter / descendre · Maj : accélérer · Clic gauche : tourner · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (t !== lastHelp) { $("help").textContent = t; lastHelp = t; }
@@ -499,6 +608,8 @@ addEventListener("resize", resize);
 resize();
 buildWorld(newSeed());
 
+skiers = new Skiers(scene, height, () => lifts, () => pistes);
+let uiT = 0;
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -524,6 +635,15 @@ renderer.setAnimationLoop(() => {
   const c0 = mode === "fps" ? camera.position : controls.target;
   sun.target.position.set(c0.x, 0, c0.z); sun.position.set(c0.x - 160, 220, c0.z + 90);
   lifts.forEach((l) => l.update(dt, clock.elapsedTime));
+  if (playing) {
+    skiers.update(dt, gameMin);
+    if ((uiT += dt) > 0.5) {
+      uiT = 0; const bl = skiers.byLevel();
+      $("st-ski").textContent = skiers.count; $("st-rev").textContent = skiers.revenue + " €";
+      $("st-skisub").textContent = skiers.count ? `Skieurs : ${bl.map((n, i) => n + " " + LEVELS[i].name.slice(0, 3) + ".").join(" · ")}` : "Skieurs sur le domaine";
+      if (!$("tablet").classList.contains("hidden")) refreshPistes();
+    }
+  }
   if (!$("map").classList.contains("hidden")) drawMap();
   help(); updatePrompt();
   renderer.render(scene, camera);
