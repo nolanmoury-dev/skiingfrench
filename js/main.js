@@ -24,6 +24,15 @@ function height(x, z) {                                   // relief + plates-for
   let y = heightRaw(x, z);
   for (let i = 0; i < pads.length; i++) {
     const p = pads[i], dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > p.R2) continue;
+    if (p.pts) {                                        // couloir de piste : terrain lissé le long du tracé, à plat en travers
+      let best = 1e9, ty = y;
+      for (let j = 0; j < p.pts.length - 1; j++) {
+        const a = p.pts[j], b = p.pts[j + 1], sx = b.x - a.x, sz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / (sx * sx + sz * sz || 1)));
+        const d2 = (x - a.x - sx * t) ** 2 + (z - a.z - sz * t) ** 2; if (d2 < best) { best = d2; ty = a.y + (b.y - a.y) * t; }
+      }
+      const w = 1 - smooth(p.hw, p.hw + p.blend, Math.sqrt(best)); if (w > 0) y += (ty - y) * w;
+      continue;
+    }
     const lx = Math.abs(dx * p.c - dz * p.s) - p.hw, lz = Math.abs(dx * p.s + dz * p.c) - p.hd;
     const d = Math.hypot(Math.max(lx, 0), Math.max(lz, 0)), w = 1 - smooth(0, p.blend, d);
     if (w > 0) y += (p.y - y) * w;
@@ -34,13 +43,23 @@ function heightRaw(x, z) {
   const X = x + offX, Z = z + offZ;
   let r = 0, s = 0, a = 1, f = 0.0055;
   for (let i = 0; i < 4; i++) { const n = noise(X * f, Z * f); r += a * (1 - Math.abs(n * 2 - 1)); s += a * n; a *= 0.5; f *= 2.1; }
-  const peaks = (r * 0.45 + s * 0.55) * 60 - 18;
+  let peaks = (r * 0.45 + s * 0.55) * 80 - 20;                // montagne plus haute, façonnée en paliers : monter, plat, monter, plat…
+  { const T = 16, q = peaks / T, fl = Math.floor(q); peaks = peaks * 0.35 + (fl + smooth(0.45, 1, q - fl)) * T * 0.65; }
   const valley = 1.5 + noise(x * 0.03, z * 0.03) * 1.5;      // village : fond de vallée presque plat
   return valley + (peaks - valley) * smooth(45, 220, Math.hypot(x, z));
 }
 height.level = (x, z, yaw, hw, hd, y, blend = 10) => {
   if (y === undefined) { let s = 0, n = 0; for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const lx = a * hw, lz = b * hd; s += heightRaw(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z - lx * Math.sin(yaw) + lz * Math.cos(yaw)); n++; } y = s / n; }
   const p = { id: padN++, x, z, yaw, hw, hd, y, blend, c: Math.cos(yaw), s: Math.sin(yaw), R2: (Math.hypot(hw, hd) + blend) ** 2 };
+  pads.push(p); reshape(p); return p;
+};
+height.corridor = (path, hw = 9, blend = 12) => {
+  const ys = path.map((q) => heightRaw(q.x, q.z)); for (let k = 0; k < path.length; k++) ys[k] = height(path[k].x, path[k].z);
+  for (let pass = 0; pass < 30; pass++) for (let i = 1; i < ys.length - 1; i++) ys[i] = ys[i - 1] * 0.25 + ys[i] * 0.5 + ys[i + 1] * 0.25;
+  const pts = path.map((q, i) => ({ x: q.x, z: q.z, y: ys[i] }));
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const q of pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, hd = Math.hypot(x1 - x0, z1 - z0) / 2 + hw + blend;
+  const p = { id: padN++, x: cx, z: cz, hw, hd, blend, pts, R2: hd * hd + 1, c: 1, s: 0, y: 0 };
   pads.push(p); reshape(p); return p;
 };
 height.unlevel = (p) => { if (!p || !pads.includes(p)) return; pads = pads.filter((q) => q !== p); reshape(p); };
@@ -353,17 +372,19 @@ function clearTrees() {                                  // sapins : à la bonne
   const pts = pistes.flatMap((p) => p.path);
   treePts.forEach(([x, z, k], i) => {
     _tm.compose(_tp.set(x, height(x, z), z), _tq, _ts.set(k, k, k)); _tm.toArray(arr, i * 16);
-    const onPad = pads.some((p) => { const dx = x - p.x, dz = z - p.z; return Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3; });
+    const onPad = pads.some((p) => { if (p.pts) return false; const dx = x - p.x, dz = z - p.z; return Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3; });
     if (onPad || pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
   });
   trees.instanceMatrix.needsUpdate = true;
 }
 function addPiste(lv, pts) {
-  const p = new Piste(nextPiste++, lv, pts, height, ++pcount[lv]);
+  const n = ++pcount[lv]; let p = new Piste(nextPiste, lv, pts, height, n);
+  const pad = height.corridor(p.path, 9, 12);                    // la piste aplanit le terrain sous elle (lissée en long, plate en travers)
+  p.dispose(); p = new Piste(nextPiste++, lv, pts, height, n); p.pad = pad;
   scene.add(p.group); pistes.push(p); clearTrees(); updateEquip(); return p;
 }
 function pistePulse() { for (const p of pistes) if (p.cnt) p.cnt.textContent = skiers.inPiste(p); }
-function removePiste(p) { scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
+function removePiste(p) { height.unlevel(p.pad); scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
 function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.dispose(); }); pistes = []; pcount.fill(0); }
 let nextPiste = 1;
 function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
@@ -911,7 +932,7 @@ fleet.level = (x, z, yaw, hw, hd) => height.level(x, z, yaw, hw, hd); fleet.unle
 let lastAlert = 0;
 skiers.onAccident = (s, p) => { fleet.alert(s, p); if (performance.now() - lastAlert > 15000) { lastAlert = performance.now(); toast(fleet.buildings.some((b) => b.type === "poste") ? "🚑 Accident sur " + p.name + " : les secouristes interviennent." : "⚠ Accident sur " + p.name + " ! Construis un poste de secours."); } };
 skiers.onUnattended = () => toast("⚠ Un blessé est parti sans secours : −250 €");
-let uiT = 0;
+let uiT = 0, simT = 0;
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -938,11 +959,15 @@ renderer.setAnimationLoop(() => {
   sun.target.position.set(c0.x, 0, c0.z); sun.position.set(c0.x - 160, 220, c0.z + 90);
   { const n = nightAmt(gameMin); if (Math.abs(n - nightT) > 0.002) { nightT = n; applyLight(); fx?.setNight(n); fleet?.setNight(n); if (skiers) skiers.dark = n > 0.5; } }
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
-  lifts.forEach((l) => l.update(dt, clock.elapsedTime));
+  {                                                    // la vitesse du temps accélère tout : remontées, hangars, skieurs, véhicules
+    const ts = playing ? timeScale : 1, sub = Math.min(Math.ceil(ts), 10), sdt = (dt * ts) / sub;
+    if (playing) { fleet.now = nowMin(); workTick(); }
+    for (let i = 0; i < sub; i++) {
+      simT += sdt; lifts.forEach((l) => { if (l.building) l.running = false; l.update(sdt, simT); });
+      if (playing) { fleet.update(sdt); skiers.update(sdt, gameMin); }
+    }
+  }
   if (playing) {
-    fleet.now = nowMin(); workTick(); lifts.forEach((l) => { if (l.building) l.running = false; });
-    fleet.update(dt);
-    skiers.update(dt, gameMin);
     fx.update(dt, mode === "fps" ? camera.position : controls.target);
     if ((uiT += dt) > 0.5) {
       uiT = 0; const bl = skiers.byLevel(), noun = season === "ete" ? "Vététistes" : "Skieurs";
