@@ -222,7 +222,7 @@ export class Lift {
     const p0 = this.line[0], p1 = this.at(new THREE.Vector3(), Math.min(30, this.L * 0.5), 0);
     const pitch = Math.atan2(p1.y - p0.y, Math.hypot(p1.x - p0.x, p1.z - p0.z));
     const hg = new THREE.Group();                                           // repère du hangar : suit la pente de la ligne
-    hg.position.copy(p0); hg.rotation.order = "YXZ"; hg.rotation.y = this.yaw; hg.rotation.x = -pitch;
+    hg.position.copy(p0); hg.rotation.order = "YXZ"; hg.rotation.y = this.yaw; hg.rotation.x = 0;      // hangar de niveau : le terrain est aplani dessous
     this.group.add(hg); hg.updateMatrixWorld(true);
     const H = (this.hall = { hg, R, sf, X0, rows, C, slots: [] });
     const q = (Math.PI * R) / 2;
@@ -236,6 +236,7 @@ export class Lift {
     /* bâtiment : toit, parois vitrées, piliers, enseigne, rails de garage */
     const xMin = xr0 - rowSp / 2 - 0.8, xMax = xr0 + (rows - 1) * rowSp + rowSp / 2 + 0.8, zMin = zFar - 1.5, zMax = sf + 3.2;
     const wid = xMax - xMin, len = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
+    { const w0 = hg.localToWorld(new THREE.Vector3(cx, 0, cz)); this.pad = this.h.level?.(w0.x, w0.z, this.yaw, wid / 2 + 0.5, len / 2 + 0.5, p0.y - 4.62, 8); }   // plate-forme sous le hangar
     hg.add(box(wid, 0.35, len, M.navy, cx, 1.55, cz), box(wid + 0.3, 0.1, len + 0.3, M.white, cx, 1.78, cz));
     hg.add(box(0.12, 6.2, len, M.glass, xMax, -1.55, cz), box(wid, 6.2, 0.12, M.glass, cx, -1.55, zMin));
     const cv = document.createElement("canvas"); cv.width = 384; cv.height = 64;
@@ -389,6 +390,7 @@ export class Lift {
   exitFor() { return this.exits[1]; }
 
   get status() {
+    if (this.building) return "En construction";
     if (this.emergency) return this.v > 0.01 ? "Arrêt d'urgence (freinage)" : "Arrêt d'urgence";
     if (this.running) return this.v < 0.98 * (this.speedPct / 100) ? "Démarrage" : "En service";
     return this.v > 0.01 ? "Arrêt en cours" : "À l'arrêt";

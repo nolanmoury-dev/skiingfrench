@@ -19,7 +19,18 @@ function noise(x, z) {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function height(x, z) {
+let pads = [], padN = 1;
+function height(x, z) {                                   // relief + plates-formes aplanies (bâtiments, hangars)
+  let y = heightRaw(x, z);
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i], dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > p.R2) continue;
+    const lx = Math.abs(dx * p.c - dz * p.s) - p.hw, lz = Math.abs(dx * p.s + dz * p.c) - p.hd;
+    const d = Math.hypot(Math.max(lx, 0), Math.max(lz, 0)), w = 1 - smooth(0, p.blend, d);
+    if (w > 0) y += (p.y - y) * w;
+  }
+  return y;
+}
+function heightRaw(x, z) {
   const X = x + offX, Z = z + offZ;
   let r = 0, s = 0, a = 1, f = 0.0055;
   for (let i = 0; i < 4; i++) { const n = noise(X * f, Z * f); r += a * (1 - Math.abs(n * 2 - 1)); s += a * n; a *= 0.5; f *= 2.1; }
@@ -27,6 +38,12 @@ function height(x, z) {
   const valley = 1.5 + noise(x * 0.03, z * 0.03) * 1.5;      // village : fond de vallée presque plat
   return valley + (peaks - valley) * smooth(45, 220, Math.hypot(x, z));
 }
+height.level = (x, z, yaw, hw, hd, y, blend = 10) => {
+  if (y === undefined) { let s = 0, n = 0; for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const lx = a * hw, lz = b * hd; s += heightRaw(x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z - lx * Math.sin(yaw) + lz * Math.cos(yaw)); n++; } y = s / n; }
+  const p = { id: padN++, x, z, yaw, hw, hd, y, blend, c: Math.cos(yaw), s: Math.sin(yaw), R2: (Math.hypot(hw, hd) + blend) ** 2 };
+  pads.push(p); reshape(p); return p;
+};
+height.unlevel = (p) => { if (!p || !pads.includes(p)) return; pads = pads.filter((q) => q !== p); reshape(p); };
 const newSeed = () => Math.floor(Math.random() * 1e6);
 
 /* ---------- Scène ---------- */
@@ -87,7 +104,24 @@ function blendSeason(t) {
   treeMat.color.copy(SEA.trW).lerp(SEA.trS, t);
   applyLight();
 }
+const C_SNOW = new THREE.Color(0xf6fbff), C_ROCK = new THREE.Color(0x6d7684), C_GA = new THREE.Color(0x5a9a42), C_GB = new THREE.Color(0x86bd5c), C_ALP = new THREE.Color(0xa3a98f), _pc = new THREE.Color();
+function paint(i, pos, nrm, col, colS) {
+  const x = pos.getX(i), z = pos.getZ(i), steep = 1 - nrm.getY(i) + (noise(x * 0.2, z * 0.2) - 0.5) * 0.04, k = smooth(0.06, 0.2, steep), c = _pc;
+  c.copy(C_SNOW).lerp(C_ROCK, k); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  c.copy(C_GA).lerp(C_GB, noise(x * 0.04 + 9, z * 0.04)).lerp(C_ALP, smooth(50, 85, pos.getY(i))).lerp(C_ROCK, k); colS[i * 3] = c.r; colS[i * 3 + 1] = c.g; colS[i * 3 + 2] = c.b;
+}
+/* le terrain suit les plates-formes : on remonte les sommets de la zone, puis normales, couleurs et sapins */
+function reshape(p) {
+  if (!terrain) return;
+  const g = terrain.geometry, pos = g.attributes.position, R = Math.hypot(p.hw, p.hd) + p.blend + 2;
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); if (Math.abs(x - p.x) < R && Math.abs(z - p.z) < R) pos.setY(i, height(x, z)); }
+  pos.needsUpdate = true; g.computeVertexNormals();
+  const nrm = g.attributes.normal, { w, s } = terrainCols, R2 = R + 4;
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); if (Math.abs(x - p.x) < R2 && Math.abs(z - p.z) < R2) paint(i, pos, nrm, w, s); }
+  g.computeBoundingSphere(); blendSeason(seasonT); clearTrees();
+}
 function buildWorld(seed) {
+  pads = [];
   offX = hash(seed, 1.7) * 4000; offZ = hash(seed, 9.3) * 4000;
   $("seed").textContent = "#" + seed;
   if (terrain) { scene.remove(terrain); terrain.geometry.dispose(); }
@@ -98,14 +132,8 @@ function buildWorld(seed) {
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)));
   geo.computeVertexNormals();
-  const col = new Float32Array(pos.count * 3), nrm = geo.attributes.normal;
-  const snow = new THREE.Color(0xf6fbff), rock = new THREE.Color(0x6d7684), c = new THREE.Color();
-  const grassA = new THREE.Color(0x5a9a42), grassB = new THREE.Color(0x86bd5c), alpine = new THREE.Color(0xa3a98f), colS = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), steep = 1 - nrm.getY(i) + (noise(x * 0.2, z * 0.2) - 0.5) * 0.04, k = smooth(0.06, 0.2, steep);
-    c.copy(snow).lerp(rock, k); col.set([c.r, c.g, c.b], i * 3);
-    c.copy(grassA).lerp(grassB, noise(x * 0.04 + 9, z * 0.04)).lerp(alpine, smooth(50, 85, pos.getY(i))).lerp(rock, k); colS.set([c.r, c.g, c.b], i * 3);
-  }
+  const col = new Float32Array(pos.count * 3), colS = new Float32Array(pos.count * 3), nrm = geo.attributes.normal;
+  for (let i = 0; i < pos.count; i++) paint(i, pos, nrm, col, colS);
   terrainCols = { w: col, s: colS };
   geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 3));
   terrain = new THREE.Mesh(geo, terrainMat);
@@ -126,7 +154,7 @@ function buildWorld(seed) {
     const k = 0.7 + rnd() * 0.9;
     m.compose(p.set(x, y, z), q, s.set(k, k, k));
     trees.setMatrixAt(treePts.length, m);
-    treePts.push([x, z]);
+    treePts.push([x, z, k]);
   }
   trees.count = treePts.length;
   scene.add(trees); treeM0 = trees.instanceMatrix.array.slice();
@@ -247,7 +275,7 @@ function addEq(type, x, z, yaw = 0, on = true, user = false) {
   refreshEq(); updateEquip(); return e;
 }
 function removeEq(e) { if (isBuilding(e.type)) fleet?.removeBuilding(e); else fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
-function clearEq() { eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
+function clearEq() { fleet?.reset(); eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
 /* Effets de jeu : une piste éclairée reste skiable la nuit ; les canons en marche près d'une piste attirent plus de monde */
 function updateEquip() {
   if (!skiers) return;
@@ -318,12 +346,15 @@ function touchUI(nearCon, nearSta) {                      // montre seulement le
 /* ---------- Pistes ---------- */
 let pistes = [], pbuild = null;
 const pcount = [0, 0, 0, 0];
-function clearTrees() {                                  // enlève les sapins sur les pistes
+const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _tp = new THREE.Vector3();
+function clearTrees() {                                  // sapins : à la bonne hauteur, enlevés sur les pistes et les plates-formes
   if (!trees) return;
-  const arr = trees.instanceMatrix.array; arr.set(treeM0);
+  const arr = trees.instanceMatrix.array;
   const pts = pistes.flatMap((p) => p.path);
-  treePts.forEach(([x, z], i) => {
-    if (pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
+  treePts.forEach(([x, z, k], i) => {
+    _tm.compose(_tp.set(x, height(x, z), z), _tq, _ts.set(k, k, k)); _tm.toArray(arr, i * 16);
+    const onPad = pads.some((p) => { const dx = x - p.x, dz = z - p.z; return Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3; });
+    if (onPad || pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
   });
   trees.instanceMatrix.needsUpdate = true;
 }
@@ -390,13 +421,26 @@ function toast(msg) {
   toastEl.textContent = msg; toastEl.classList.remove("hidden");
   clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.add("hidden"), 3500);
 }
-function addLift(key, a, b, run = false, sp = 100, sto = 0) {
+function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0) {
   counters[key] = (counters[key] || 0) + 1;
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
   l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
+  if (bd > 0) startWork(l, bd);
   return l;
 }
-function removeLift(l) { scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
+/* Chantier : 1 h à 1 jour de jeu selon le type et la longueur ; les camions de l'entrepôt restent sur place tout ce temps */
+const nowMin = () => gameDay * 1440 + gameMin;
+const BUILD_K = { surface: 0.6, belt: 0.4, chair: 1, cabin: 1.6, tram: 2, funi: 2.2 };
+function buildMinutes(l) { return Math.round(Math.max(60, Math.min(1440, (60 + l.L * 0.9) * (BUILD_K[l.T.kind] || 1) * (l.T.detach ? 1.3 : 1))) / 5) * 5; }
+function startWork(l, minutes) {
+  l.building = true; l.buildTotal = buildMinutes(l); l.buildEnd = nowMin() + minutes; l.running = false; l.group.visible = false;
+  const a = l.A, b = l.B; fleet?.job(a.x, a.z, { until: l.buildEnd, name: l.name }); fleet?.job(b.x, b.z, { until: l.buildEnd, name: l.name });
+}
+function liftProgress(l) { return l.building ? Math.max(0, Math.min(1, 1 - (l.buildEnd - nowMin()) / l.buildTotal)) : 1; }
+function workTick() {
+  for (const l of lifts) if (l.building && nowMin() >= l.buildEnd) { l.building = false; l.group.visible = true; toast(`🏗 ${l.name} est terminée : tu peux la démarrer.`); lastSig = ""; refreshUI(); }
+}
+function removeLift(l) { height.unlevel(l.pad); scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
 function clearLifts() { ride = null; consoleOpen = false; $("liftpanel").classList.remove("console"); [...lifts].forEach(removeLift); selected = null; nextId = 1; for (const k in counters) delete counters[k]; $("liftpanel").classList.add("hidden"); }
 function select(l) {
   if (selected) selected.selected = false;
@@ -448,8 +492,9 @@ canvas.addEventListener("pointerup", (e) => {
     const T = TYPES[build.key], L = Math.hypot(p.x - build.a.x, p.z - build.a.z);
     if (L < T.min || L > T.max) { toast(`Longueur ${Math.round(L)} m : il faut entre ${T.min} et ${T.max} m pour ce type.`); return; }
     const [a, b] = height(build.a.x, build.a.z) <= height(p.x, p.z) ? [build.a, p] : [p, build.a];   // départ = point le plus bas
-    const l = addLift(build.key, a, b); fleet?.job((a.x + b.x) / 2, (a.z + b.z) / 2);
-    endBuild(); select(l); toast(`${l.name} construite. Démarre-la depuis le panneau.`);
+    const l = addLift(build.key, a, b);
+    if (fleet?.buildings.some((q) => q.type === "entrepot")) { const mn = buildMinutes(l); startWork(l, mn); endBuild(); select(l); toast(`${l.name} : chantier lancé, ${mn >= 120 ? Math.round(mn / 60) + " h" : mn + " min"} de travaux (accélère le temps avec ×2 ×3 ×10).`); }
+    else { endBuild(); select(l); toast(`${l.name} construite (sans entrepôt, le chantier est instantané). Démarre-la depuis le panneau.`); }
     return;
   }
   const hit = pick(e, lifts.flatMap((l) => l.pick))[0];
@@ -459,14 +504,14 @@ canvas.addEventListener("pointerup", (e) => {
 
 function refreshUI() {
   $("st-lifts").textContent = `${lifts.filter((l) => l.running && !l.emergency).length} / ${lifts.length}`;
-  const sig = lifts.map((l) => l.name + l.status).join("|");
+  const sig = lifts.map((l) => l.name + l.status + (l.building ? Math.round(liftProgress(l) * 100) : "")).join("|");
   if (sig !== lastSig) {
     lastSig = sig;
     const box = $("lift-list"); box.replaceChildren();
     if (!lifts.length) box.innerHTML = '<p class="empty">Aucune remontée construite.</p>';
     for (const l of lifts) {
       const b = document.createElement("button"); b.className = "liftrow";
-      b.innerHTML = `<span>${l.name} · ${l.T.label}</span><span>${l.status}</span>`;
+      b.innerHTML = `<span>${l.name} · ${l.T.label}</span><span>${l.building ? "🏗 " + Math.round(liftProgress(l) * 100) + " %" : l.status}</span>`;
       b.onclick = () => focusLift(l); box.append(b);
     }
   }
@@ -493,7 +538,7 @@ function refreshUI() {
 }
 setInterval(refreshUI, 250);
 
-$("lp-start").onclick = () => { if (!selected) return; if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); selected.running = true; };
+$("lp-start").onclick = () => { if (!selected) return; if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) selected.running = false; };
 $("lp-emerg").onclick = () => { if (selected) selected.emergency = true; };
 $("lp-reset").onclick = () => { if (selected) { selected.emergency = false; selected.running = false; } };
@@ -514,7 +559,7 @@ for (const [key, T] of Object.entries(TYPES)) {
 const loadSave = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
 function saveGame() {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => l.toJSON()), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0]) }));
+    localStorage.setItem(KEY, JSON.stringify({ seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0]) }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     toast("Partie enregistrée.");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -637,7 +682,7 @@ function startGame(data) {
   buildWorld(worldSeed); clearLifts(); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0); }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
   for (const j of data?.pistes || []) addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z })));
   for (const [t, x, z, y, on] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on);
   refreshPistes(); refreshUI();
@@ -692,7 +737,7 @@ let gameMin = 8 * 60, gameDay = 0, revenue0 = 0, timeScale = 1, tickTimer = null
 const DAYS = ["Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam.", "Dim."], DAYS_LONG = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const sched = { autoGroom: false, auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };
 const hhmm = (v) => String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0");
-function startAll() { const n = lifts.filter((l) => !l.emergency).length; lifts.forEach((l) => { if (!l.emergency) l.running = true; }); refreshUI(); return n; }
+function startAll() { const n = lifts.filter((l) => !l.emergency && !l.building).length; lifts.forEach((l) => { if (!l.emergency && !l.building) l.running = true; }); refreshUI(); return n; }
 function stopAll() { lifts.forEach((l) => (l.running = false)); refreshUI(); }
 function openNow() { return !!sched.days[gameDay % 7] && gameMin >= sched.open && gameMin < sched.close; }
 function scheduleTick() {
@@ -723,9 +768,10 @@ function minuteTick(quiet) {
 function advance(n) { for (let i = 0; i < n; i++) minuteTick(true); clockUI(); }
 function setTimeScale(n) {
   timeScale = n; clearInterval(tickTimer); tickTimer = setInterval(() => minuteTick(), 1000 / n);
-  document.querySelectorAll("#c-speed [data-ts]").forEach((b) => b.classList.toggle("on", +b.dataset.ts === n));
+  document.querySelectorAll("[data-ts]").forEach((b) => b.classList.toggle("on", +b.dataset.ts === n)); $("btn-speed").textContent = "×" + n;
 }
 setTimeScale(1);
+$("btn-speed").onclick = () => { const L = [1, 2, 3, 10], i = L.indexOf(timeScale); setTimeScale(L[(i + 1) % L.length]); toast(`Temps ×${timeScale}`); };
 
 /* ---------- Tablette : applications ---------- */
 function showView(n) {
@@ -824,11 +870,11 @@ for (const [n, c] of [["Bleu", "#2f6fb8"], ["Rouge", "#d8323b"], ["Vert", "#1fa6
 $("s-color").oninput = (e) => applyAccent(e.target.value);
 function applyCheat(on) {
   settings.cheat = on; $("s-cheat").checked = on; $("cheats").classList.toggle("hidden", !on); $("t-cheat").classList.toggle("hidden", !on);
-  if (!on) setTimeScale(1);
+  if (!on && timeScale > 10) setTimeScale(1);
   saveSettings();
 }
 $("s-cheat").onchange = (e) => { applyCheat(e.target.checked); toast(e.target.checked ? "Mode triche activé." : "Mode triche désactivé."); };
-document.querySelectorAll("#c-speed [data-ts]").forEach((b) => (b.onclick = () => setTimeScale(+b.dataset.ts)));
+document.querySelectorAll("[data-ts]").forEach((b) => (b.onclick = () => setTimeScale(+b.dataset.ts)));
 $("c-hour").onclick = () => { advance(60); toast("+1 heure : " + hhmm(gameMin)); };
 $("c-day").onclick = () => { advance(1440 - gameMin + 8 * 60); toast(`Jour suivant : ${DAYS_LONG[gameDay % 7]}, ${hhmm(gameMin)}.`); };
 $("c-crowd").onclick = () => { if (!playing) return; skiers.force(50); toast("+50 clients arrivés au village."); };
@@ -857,10 +903,11 @@ addEventListener("resize", resize);
 resize();
 buildWorld(newSeed());
 
-skiers = new Skiers(scene, height, () => lifts, () => pistes);
+skiers = new Skiers(scene, height, () => lifts.filter((l) => !l.building), () => pistes);
 skiers.sched = sched;
 fx = new Effects(scene, height, TOUCH ? 2 : 3);
 fleet = new Fleet(scene, height, () => pistes, () => skiers);
+fleet.level = (x, z, yaw, hw, hd) => height.level(x, z, yaw, hw, hd); fleet.unlevel = (p) => height.unlevel(p);
 let lastAlert = 0;
 skiers.onAccident = (s, p) => { fleet.alert(s, p); if (performance.now() - lastAlert > 15000) { lastAlert = performance.now(); toast(fleet.buildings.some((b) => b.type === "poste") ? "🚑 Accident sur " + p.name + " : les secouristes interviennent." : "⚠ Accident sur " + p.name + " ! Construis un poste de secours."); } };
 skiers.onUnattended = () => toast("⚠ Un blessé est parti sans secours : −250 €");
@@ -893,6 +940,7 @@ renderer.setAnimationLoop(() => {
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
   lifts.forEach((l) => l.update(dt, clock.elapsedTime));
   if (playing) {
+    fleet.now = nowMin(); workTick(); lifts.forEach((l) => { if (l.building) l.running = false; });
     fleet.update(dt);
     skiers.update(dt, gameMin);
     fx.update(dt, mode === "fps" ? camera.position : controls.target);

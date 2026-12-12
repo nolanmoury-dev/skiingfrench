@@ -54,6 +54,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
     <img src="assets/logo.jpeg" alt="" class="mini-logo">
     <strong class="title">SkiingFrench</strong>
     <span class="chip" id="clock">08:00</span>
+    <button class="chip" id="btn-speed" title="Vitesse du temps">×1</button>
     <span class="chip" id="weather">Neige fraîche</span>
     <span class="chip" id="state">Vue aérienne</span>
     <span class="spacer"></span>
@@ -100,6 +101,11 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <h3>Jours d'ouverture</h3>
             <div id="g-days" class="days"></div>
             <p class="empty">Le week-end attire plus de monde. Un jour fermé : aucun client, et les remontées s'arrêtent si l'automatique est activé.</p>
+          </section>
+          <section class="block">
+            <h3>Vitesse du temps</h3>
+            <div class="presets" id="g-speed"><button class="btn mini" data-ts="1">×1</button><button class="btn mini" data-ts="2">×2</button><button class="btn mini" data-ts="3">×3</button><button class="btn mini" data-ts="10">×10</button></div>
+            <p class="empty">Les chantiers de remontées durent de 1 h à 1 jour de jeu : accélère le temps pour les voir finis plus vite.</p>
           </section>
           <section class="block">
             <h3>Remontées</h3>

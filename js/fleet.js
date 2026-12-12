@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { bodyGeo } from "./skiers.js";
+import { VEH } from "./vehicles.js";
 
 /* Flotte : entrepôt (camions de chantier), garage (dameuses), poste de secours (motoneige + 2 secouristes).
    Tout est modélisé ici en formes simples ; l'avant d'un véhicule est +z, un bâtiment s'ouvre vers +z. */
@@ -84,55 +85,22 @@ function wheel(p, r, wdt, x, y, z) {
   const nut = new THREE.Mesh(new THREE.BoxGeometry(wdt + 0.06, r * 0.18, r * 0.9), mat(0x15171c)); grp.add(nut);   // repère pour voir tourner la roue
   p.add(grp); return grp;
 }
-function makeTruck() {
-  const g = new THREE.Group(), parts = { wheels: [], beacons: [], lights: [] };
-  box(g, 2.4, 0.5, 7.2, 0x2b2f38, 0, 0.95, 0);
-  const cab = box(g, 2.3, 1.7, 2.2, 0xf08a00, 0, 2.0, 2.5); box(g, 2.3, 0.9, 1.2, 0xf08a00, 0, 1.55, 3.7);
-  box(g, 2.0, 0.8, 0.06, 0, 0, 0, 0, glass()).position.set(0, 2.4, 3.62);
-  for (const sx of [-1, 1]) box(g, 0.06, 0.8, 1.2, 0, 0, 0, 0, glass()).position.set(sx * 1.16, 2.4, 2.6);
-  box(g, 2.0, 0.25, 0.2, 0x15171c, 0, 1.1, 4.35);                                              // pare-chocs
-  for (const sx of [-1, 1]) { const l = box(g, 0.45, 0.3, 0.1, 0, 0, 0, 0, glow(0xfff2c0, 0.2)); l.position.set(sx * 0.8, 1.7, 4.32); parts.lights.push(l); }
-  const bed = new THREE.Group(); bed.position.set(0, 1.25, -3.4); g.add(bed);                  // benne basculante (charnière à l'arrière)
-  box(bed, 2.4, 0.18, 4.7, 0x6b7380, 0, 0, 2.35); box(bed, 0.14, 1.0, 4.7, 0x6b7380, -1.2, 0.5, 2.35); box(bed, 0.14, 1.0, 4.7, 0x6b7380, 1.2, 0.5, 2.35); box(bed, 2.4, 1.3, 0.14, 0x6b7380, 0, 0.65, 4.7);
-  for (let i = 0; i < 6; i++) { const r = box(bed, 0.5 + (i % 3) * 0.2, 0.4, 0.5, 0x8d6a45, (i % 3 - 1) * 0.6, 0.35, 1 + i * 0.5); r.rotation.y = i; }   // chargement
-  const bc = cyl(g, 0.16, 0.3, 0, 0, 3.0, 1.0, "y", glow(0xffa000, 0.2)); bc.position.set(0, 3.0, 2.4); parts.beacons.push(bc);
-  for (const z of [3.3, -2.0, -3.3]) for (const sx of [-1, 1]) parts.wheels.push(wheel(g, 0.62, 0.5, sx * 1.2, 0.62, z));
-  parts.bed = bed; g.userData = parts; return g;
-}
-function makeGroomer() {
-  const g = new THREE.Group(), parts = { wheels: [], beacons: [], lights: [] };
-  for (const sx of [-1, 1]) {                                                                   // chenilles
-    box(g, 1.2, 0.95, 4.8, 0x1b1f27, sx * 1.55, 0.6, 0);
-    for (const z of [-2.4, 2.4]) { const c = cyl(g, 0.55, 1.2, 0x1b1f27, sx * 1.55, 0.62, z, "x"); }
-    for (let i = 0; i < 4; i++) { const r = cyl(g, 0.34, 1.3, 0x7c8594, sx * 1.55, 0.45, -1.7 + i * 1.15, "x"); parts.wheels.push(r); }
+/* Véhicules : modèles de l'utilisateur (vehicles.js). Chaque matériau devient un maillage ; gyrophares et phares restent pilotables. */
+const vGeo = {};
+function fromModel(name) {
+  const g = new THREE.Group(), U = { wheels: [], beacons: [], lights: [] };
+  for (const d of VEH[name]) {
+    const geo = (vGeo[name + d.m] ||= (() => { const q = new THREE.BufferGeometry(); q.setAttribute("position", new THREE.Float32BufferAttribute(d.p, 3)); q.computeVertexNormals(); return q; })());
+    const glassy = d.m === "Mat_Glass", mt = new THREE.MeshStandardMaterial({ color: d.c, roughness: glassy ? 0.15 : 0.6, metalness: /Metal/.test(d.m) ? 0.5 : glassy ? 0.3 : 0.05, transparent: glassy, opacity: glassy ? 0.7 : 1 });
+    if (d.e) { mt.emissive = new THREE.Color(d.e); mt.emissiveIntensity = 0.2; }
+    const o = new THREE.Mesh(geo, mt); o.castShadow = !glassy; o.receiveShadow = true; g.add(o);
+    if (d.m === "Mat_Beacon") U.beacons.push(o); if (d.m === "Mat_Headlight") U.lights.push(o);
   }
-  box(g, 3.5, 1.3, 4.4, 0xd8323b, 0, 1.55, 0.1);
-  box(g, 2.7, 1.5, 2.2, 0xd8323b, 0, 2.95, 0.7);
-  box(g, 2.5, 1.0, 0.06, 0, 0, 0, 0, glass()).position.set(0, 3.0, 1.82);
-  for (const sx of [-1, 1]) box(g, 0.06, 1.0, 1.6, 0, 0, 0, 0, glass()).position.set(sx * 1.36, 3.0, 0.8);
-  box(g, 2.4, 0.1, 2.4, 0x1b1f27, 0, 3.74, 0.7);
-  const bc = cyl(g, 0.16, 0.3, 0, 0, 3.95, 0.4, "y", glow(0xffa000, 0.2)); bc.position.set(0, 3.95, 0.4); parts.beacons.push(bc);
-  for (const sx of [-1, 1]) { const l = box(g, 0.6, 0.3, 0.1, 0, 0, 0, 0, glow(0xfff2c0, 0.2)); l.position.set(sx * 0.9, 2.3, 2.3); parts.lights.push(l); }
-  const blade = new THREE.Group(); blade.position.set(0, 0.85, 3.5); g.add(blade);              // lame avant
-  const bl = box(blade, 5.4, 1.0, 0.22, 0x2b2f38, 0, 0.25, 0.4); bl.rotation.x = 0.12;
-  for (const sx of [-1, 1]) { const a = box(blade, 0.18, 0.18, 1.6, 0x7c8594, sx * 1.2, 0.35, -0.5); a.rotation.x = 0.08; box(blade, 0.1, 0.8, 0.5, 0xe8821a, sx * 2.7, 0.3, 0.45); }
-  const til = new THREE.Group(); til.position.set(0, 0.7, -3.3); g.add(til);                    // fraise arrière + peigne
-  box(til, 4.4, 0.75, 1.1, 0x3a3f4a, 0, 0.1, 0); const comb = box(til, 4.4, 0.08, 1.5, 0x5b6270, 0, -0.2, -1.1); comb.rotation.x = -0.12;
-  box(til, 4.4, 0.18, 0.3, 0xe8821a, 0, 0.5, 0.4);
-  parts.blade = blade; parts.til = til; g.userData = parts; return g;
+  g.userData = U; return g;
 }
-function makeSnowmobile() {
-  const g = new THREE.Group(), parts = { beacons: [], lights: [] };
-  box(g, 0.75, 0.35, 1.5, 0x1b1f27, 0, 0.25, -0.75);                                           // chenille
-  box(g, 0.95, 0.5, 2.0, 0xd8323b, 0, 0.62, 0.1); const hood = box(g, 0.85, 0.35, 1.1, 0xd8323b, 0, 0.62, 1.1); hood.rotation.x = -0.25;
-  for (const sx of [-1, 1]) { const sk = box(g, 0.14, 0.07, 1.4, 0x23272e, sx * 0.4, 0.13, 1.25); sk.rotation.x = 0.12; box(g, 0.08, 0.4, 0.08, 0x7c8594, sx * 0.4, 0.33, 0.9); }
-  const ws = box(g, 0.7, 0.45, 0.05, 0, 0, 0, 0, glass()); ws.position.set(0, 1.05, 0.7); ws.rotation.x = -0.45;
-  box(g, 0.5, 0.14, 1.5, 0x14181f, 0, 0.93, -0.5); box(g, 0.7, 0.07, 0.07, 0x23272e, 0, 1.1, 0.5);   // selle, guidon
-  const hl = box(g, 0.5, 0.18, 0.08, 0, 0, 0, 0, glow(0xfff2c0, 0.2)); hl.position.set(0, 0.7, 1.68); parts.lights.push(hl);
-  const bc = cyl(g, 0.1, 0.2, 0, 0, 1.2, 0.5, "y", glow(0x2f9bff, 0.2)); bc.position.set(0, 1.25, -1.3); parts.beacons.push(bc);
-  box(g, 0.6, 0.06, 0.5, 0xf4f7fb, 0, 0.95, -1.35);
-  g.userData = parts; return g;
-}
+const makeTruck = (i = 0) => fromModel(i % 2 ? "camion_expedition_neige" : "camion_chasse_neige");
+const makeGroomer = () => fromModel("dameuse_neige");
+const makeSnowmobile = () => fromModel("motoneige");
 function makeSled() {
   const g = new THREE.Group();
   box(g, 0.95, 0.22, 2.3, 0xe8821a, 0, 0.35, 0); box(g, 0.08, 0.1, 2.5, 0x23272e, -0.42, 0.12, 0); box(g, 0.08, 0.1, 2.5, 0x23272e, 0.42, 0.12, 0);
@@ -154,7 +122,7 @@ function makeStaff(seated) {
 /* ---------- La flotte ---------- */
 export class Fleet {
   constructor(scene, h, getPistes, getSkiers) {
-    Object.assign(this, { scene, h, getPistes, getSkiers, buildings: [], jobs: [], groomQ: [], alerts: [], sites: [], t: 0, night: 0, summer: false, patrolT: 40 });
+    Object.assign(this, { now: 0, scene, h, getPistes, getSkiers, buildings: [], jobs: [], groomQ: [], alerts: [], sites: [], t: 0, night: 0, summer: false, patrolT: 40 });
     this.group = new THREE.Group(); scene.add(this.group);
     const N = 260, pos = new Float32Array(N * 3).fill(-999), g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     this.puffMat = new THREE.PointsMaterial({ map: dotTex(), color: 0xeef3fa, size: 1.7, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true });
@@ -169,13 +137,12 @@ export class Fleet {
   ghost(type) { const g = makeBuilding(type); g.userData.light.intensity = 0; return g; }
   /* e = { type, x, z, yaw, o } ; place le bâtiment sur une plate-forme au niveau le plus haut du terrain voisin */
   addBuilding(e) {
-    const B = BUILDINGS[e.type], hs = this.corners(e.x, e.z, e.yaw, B), top = Math.max(...hs), low = Math.min(...hs);
-    const fl = top + 0.2; e.o.position.set(e.x, fl, e.z); e.o.rotation.y = e.yaw;
-    const depth = fl - low + 1.5, skirt = new THREE.Mesh(new THREE.BoxGeometry(B.w + 1.2, depth, B.d + 3), mat(0x5b6270, 0.95));
-    skirt.position.set(0, -0.3 - depth / 2, 1.0); skirt.receiveShadow = true; e.o.add(skirt);
-    const b = { e, B, type: e.type, x: e.x, z: e.z, yaw: e.yaw, floor: fl, veh: [], staff: [] };
+    const B = BUILDINGS[e.type], c = Math.cos(e.yaw), sn = Math.sin(e.yaw), lz0 = 3.75;      // plate-forme : le bâtiment + une cour devant
+    const pad = this.level?.(e.x + lz0 * sn, e.z + lz0 * c, e.yaw, B.w / 2 + 1.5, (B.d + 10.5) / 2);
+    const fl = (pad ? pad.y : this.h(e.x, e.z)) + 0.05; e.o.position.set(e.x, fl, e.z); e.o.rotation.y = e.yaw;
+    const b = { e, B, type: e.type, x: e.x, z: e.z, yaw: e.yaw, floor: fl, pad, veh: [], staff: [] };
     this.buildings.push(b); e.b = b;
-    if (e.type === "entrepot") B.slots.forEach((s, i) => this.spawnVeh(b, makeTruck(), "truck", i));
+    if (e.type === "entrepot") B.slots.forEach((s, i) => this.spawnVeh(b, makeTruck(i), "truck", i));
     if (e.type === "garage") B.slots.forEach((s, i) => this.spawnVeh(b, makeGroomer(), "groomer", i));
     if (e.type === "poste") {
       const v = this.spawnVeh(b, makeSnowmobile(), "mobile", 0);
@@ -187,7 +154,7 @@ export class Fleet {
     const b = e.b; if (!b) return;
     for (const v of b.veh) { this.group.remove(v.m); if (v.sled) this.group.remove(v.sled); this.releaseSkier(v); if (v.job?.site) this.endSite(v.job.site); }
     for (const st of b.staff) this.group.remove(st.m);
-    this.buildings = this.buildings.filter((x) => x !== b); this.jobs = this.jobs.filter((j) => j.b !== b); e.b = null;
+    this.unlevel?.(b.pad); this.buildings = this.buildings.filter((x) => x !== b); this.jobs = this.jobs.filter((j) => j.b !== b); e.b = null;
   }
   clear() { [...this.buildings].forEach((b) => this.removeBuilding(b.e)); this.jobs = []; this.groomQ = []; this.alerts = []; this.sites.forEach((s) => this.group.remove(s.g)); this.sites = []; }
   local(b, lx, lz) { const c = Math.cos(b.yaw), s = Math.sin(b.yaw); return [b.x + lx * c + lz * s, b.z - lx * s + lz * c]; }
@@ -205,7 +172,7 @@ export class Fleet {
   }
   sync(v, b) { v.y = this.groundY({ b: b || v.b }, v.x, v.z); }
   apply(v, dt = 0.016) {
-    const L = v.kind === "groomer" ? 2.6 : v.kind === "truck" ? 3 : 1.2, W = v.kind === "groomer" ? 1.8 : 1.1, s = Math.sin(v.hd), c = Math.cos(v.hd);
+    const L = v.kind === "groomer" ? 3.2 : v.kind === "truck" ? 3 : 1.2, W = v.kind === "groomer" ? 1.9 : v.kind === "truck" ? 1.5 : 0.6, s = Math.sin(v.hd), c = Math.cos(v.hd);
     const g = (ox, oz) => this.groundY(v, v.x + ox * c + oz * s, v.z - ox * s + oz * c);
     const hf = g(0, L), hb = g(0, -L), hr = g(W, 0), hl = g(-W, 0), cy = (hf + hb) / 2;
     v.y += (clamp((hf + hb + hr + hl) / 4, cy - 3, cy + 3) - v.y) * Math.min(1, dt * 9);
@@ -234,7 +201,8 @@ export class Fleet {
     for (let k = 0; k < n; k++) { const i = P.i++ % P.n; a[i * 3] = x; a[i * 3 + 1] = y; a[i * 3 + 2] = z; P.age[i] = 0; P.vel[i * 3] = vx + (Math.random() - 0.5) * 2; P.vel[i * 3 + 1] = vy * (0.5 + Math.random()); P.vel[i * 3 + 2] = vz + (Math.random() - 0.5) * 2; }
   }
   /* --- ordres --- */
-  job(x, z) { if (!this.buildings.some((b) => b.type === "entrepot")) return false; this.jobs.push({ x, z, id: Math.random() }); return true; }
+  job(x, z, o = {}) { if (!this.buildings.some((b) => b.type === "entrepot")) return false; this.jobs.push({ x, z, id: Math.random(), until: o.until, name: o.name }); return true; }
+  reset() { this.jobs = []; this.groomQ = []; this.alerts = []; for (const s of [...this.sites]) this.endSite(s); for (const b of this.buildings) for (const v of b.veh) { v.job = null; v.piste = null; } }
   groom(p) {
     if (this.summer) return "Pas de neige en été : les dameuses restent au garage.";
     if (!this.buildings.some((b) => b.type === "garage")) return "Construis d'abord un garage de dameuses (application Équipements).";
@@ -252,11 +220,11 @@ export class Fleet {
   releaseSkier(v) { if (v.victim) { const s = v.victim; if (s.st === "carried" || s.st === "down") { s.st = "leave"; s.helped = true; s.m.visible = true; } v.victim = null; } }
 
   /* --- chantiers --- */
-  site(x, z) {
+  site(x, z, txt = "CHANTIER") {
     const g = new THREE.Group(); g.position.set(x, this.h(x, z), z); this.group.add(g);
     for (let i = 0; i < 4; i++) { const a = i * PI / 2 + 0.4, c = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.75, 10), mat(0xe8821a)); c.position.set(Math.cos(a) * 4.5, this.h(x + Math.cos(a) * 4.5, z + Math.sin(a) * 4.5) - this.h(x, z) + 0.37, Math.sin(a) * 4.5); c.castShadow = true; g.add(c); box(c, 0.36, 0.1, 0.36, 0xf4f7fb, 0, 0.05, 0); }
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), glow(0xffa000, 0.4)); lamp.position.set(0, 1.9, 0); g.add(lamp); cyl(g, 0.05, 1.7, 0x23272e, 0, 0.85, 0, "y");
-    const sg = label("CHANTIER", 2.2, 0.5, "#e8821a", "#000"); sg.position.set(0, 2.5, 0); g.add(sg);
+    const sg = label(txt, 2.6, 0.5, "#e8821a", "#000"); sg.position.set(0, 2.5, 0); g.add(sg);
     const s = { g, lamp, x, z, t: 0 }; this.sites.push(s); return s;
   }
   endSite(s) { this.group.remove(s.g); this.sites = this.sites.filter((q) => q !== s); }
@@ -264,6 +232,7 @@ export class Fleet {
   /* ---------- boucle ---------- */
   update(dt) {
     this.t += dt; const night = this.night;
+    while (this.jobs.length && this.jobs[0].until !== undefined && this.now >= this.jobs[0].until) this.jobs.shift();       // chantier déjà fini
     // distribution des ordres
     for (const b of this.buildings) for (const v of b.veh) {
       if (v.state !== "park") continue;
@@ -303,18 +272,16 @@ export class Fleet {
       switch (v.state) {
         case "out": { const [ox, oz] = this.local(b, sl[0], b.B.d / 2 + 3); if (this.drive(v, dt, ox, oz, 3.2, 1.2, 1.4)) { v.state = "go"; } break; }
         case "go": { const j = v.job; if (!v.site && !j.patrol && !j.site) { /* le chantier s'installe à l'arrivée */ }
-          if (this.drive(v, dt, j.x, j.z, 9, j.patrol ? 6 : 8, 1.2)) { if (j.patrol) { v.state = "back"; } else { v.state = "work"; v.t = 0; j.site = this.site(j.x, j.z); } } break; }
-        case "work": { v.t += dt; v.v = 0; const T = v.t, tilt = sm(0.5, 2.2, T) * (1 - sm(5.5, 7, T)) * 0.75;
-          U.bed.rotation.x = -tilt;
-          if (T > 2.4 && T < 5.5) this.puff(v.x - Math.sin(v.hd) * 3.5, v.y + 1.8, v.z - Math.cos(v.hd) * 3.5, 0, 0.8, 0, 1);
-          if (T > 7.2) { v.state = "back"; if (v.job.site) { this.endSite(v.job.site); v.job.site = null; } } break; }
+          if (this.drive(v, dt, j.x, j.z, 9, j.patrol ? 6 : 8, 1.2)) { if (j.patrol) { v.state = "back"; } else { v.state = "work"; v.t = 0; j.site = this.site(j.x, j.z, j.name || "CHANTIER"); } } break; }
+        case "work": { v.t += dt; v.v = 0; const T = v.t, j = v.job, long = j.until !== undefined;
+          if (T > 1.5 && Math.random() < (long ? 0.12 : 0.5)) this.puff(v.x - Math.sin(v.hd) * 3.6 + (Math.random() - 0.5) * 3, v.y + 1.2, v.z - Math.cos(v.hd) * 3.6 + (Math.random() - 0.5) * 3, 0, 1, 0, 1);
+          if (long ? this.now >= j.until : T > 7.2) { v.state = "back"; if (j.site) { this.endSite(j.site); j.site = null; } } break; }
         case "back": { const [ox, oz] = fr; if (this.drive(v, dt, ox, oz, 9, 3, 1.2)) { v.state = "align"; } break; }
         case "align": { const [ox, oz] = this.local(b, sl[0], b.B.d / 2 + 5); const err = wrap(b.yaw - v.hd); v.hd += clamp(err, -1 * dt, 1 * dt); if (Math.abs(err) < 0.05) { v.state = "rev"; } break; }
-        case "rev": { if (this.reverseTo(v, dt, sx, sz, 2.6)) { v.state = "park"; v.hd = b.yaw; v.v = 0; U.bed.rotation.x = 0; } break; }
+        case "rev": { if (this.reverseTo(v, dt, sx, sz, 2.6)) { v.state = "park"; v.hd = b.yaw; v.v = 0; } break; }
         case "park": break;
       }
       if (v.state === "out") { const t = clamp(sm(0, 1, (v.x - sx) ** 2 + (v.z - sz) ** 2), 0, 1); }
-      if (v.state !== "work" && U.bed.rotation.x !== 0) U.bed.rotation.x *= 0.9;
       if (v.state === "out" || v.state === "go" || v.state === "back") this.puff(v.x - Math.sin(v.hd) * 3.6, v.y + 0.3, v.z - Math.cos(v.hd) * 3.6, 0, 0.5, 0, v.v > 4 && Math.random() < 0.4 ? 1 : 0);
     } else if (v.kind === "groomer") {
       this.lights(v, night > 0.25 || v.state !== "park"); this.beacon(v, v.state !== "park");
@@ -326,8 +293,7 @@ export class Fleet {
           const off = Math.sin(v.d * 0.045) * 3.4, o = {}; p.at(v.d, off, o);
           const dx = o.x - v.x, dz = o.z - v.z; if (Math.hypot(dx, dz) > 0.01) v.hd += clamp(wrap(Math.atan2(dx, dz) - v.hd), -1.4 * dt, 1.4 * dt);
           v.x = o.x; v.z = o.z; p.gprog = clamp((v.d - 3) / p.len, 0, 1);
-          U.blade.position.y = 0.85 - 0.1 + Math.sin(this.t * 3) * 0.02; U.til.rotation.z = Math.sin(this.t * 14) * 0.01;
-          if (Math.random() < 0.6) this.puff(v.x - Math.sin(v.hd) * 3.8, v.y + 0.5, v.z - Math.cos(v.hd) * 3.8, 0, 1.2, 0, 1);
+                    if (Math.random() < 0.6) this.puff(v.x - Math.sin(v.hd) * 3.8, v.y + 0.5, v.z - Math.cos(v.hd) * 3.8, 0, 1.2, 0, 1);
           if (v.d >= p.len - 2) { p.gprog = 1; p.groom = 1; v.state = "home"; v.piste = null; } break; }
         case "home": { const [ox, oz] = fr; if (this.drive(v, dt, ox, oz, 7, 3, 0.9)) v.state = "align"; break; }
         case "align": { const err = wrap(b.yaw - v.hd); v.hd += clamp(err, -0.8 * dt, 0.8 * dt); if (Math.abs(err) < 0.05) v.state = "rev"; break; }
@@ -383,6 +349,7 @@ export class Fleet {
       if (vic && (v.state === "board" || v.state === "back" || v.state === "align" || v.state === "rev" || v.state === "unload")) { vic.x = v.sledX; vic.z = v.sledZ; vic.y = sy + 0.5; vic.yaw = v.sledHd; }
     }
     this.apply(v, dt); this.spin(v);
+    if (v.kind === "truck" && v.state === "work") v.m.rotation.z += Math.sin(this.t * 9 + v.ph) * 0.012;      // le moteur tourne
     if (v.kind === "mobile") for (const st of b.staff) { if (st.mode === "ride") this.rideStaff(v, st); }
   }
   /* secouristes */
