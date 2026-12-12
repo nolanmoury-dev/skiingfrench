@@ -48,7 +48,17 @@ export class Piste {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     this.ribbon = new THREE.Mesh(g, this.rmat); this.ribbon.renderOrder = 2; this.group.add(this.ribbon);
-    this.geos = [g]; this.inst = [];
+    { // rayures de damage (velours côtelé), révélées au passage de la dameuse
+      const gg = g.clone(), uv = []; P.forEach((p, i) => { for (let c = 0; c < C; c++) uv.push((c / (C - 1)) * 4, i * 0.1); });
+      gg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); this.cols = C;
+      const cv = document.createElement("canvas"); cv.width = 16; cv.height = 2; const cx = cv.getContext("2d");
+      cx.fillStyle = "rgba(255,255,255,0.85)"; cx.fillRect(0, 0, 8, 2); cx.fillStyle = "rgba(255,255,255,0.12)"; cx.fillRect(8, 0, 8, 2);
+      const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+      this.gmat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      this.groomMesh = new THREE.Mesh(gg, this.gmat); this.groomMesh.renderOrder = 3; this.groomMesh.visible = false; this.group.add(this.groomMesh); this._gg = gg;
+      this.groom = 0; this.gprog = 0;
+    }
+    this.geos = [g, this._gg]; this.inst = [];
     const poles = [], danger = [];                                          // piquets de couleur (bord gauche) et piquets danger
     for (let d = 0; d < total; d += 36) {
       const i = Math.min(N, Math.round(d / this.ds)), o = PW / 2 + 0.7;
@@ -80,6 +90,13 @@ export class Piste {
       }
     }
   }
+  /* damage : niveau (0..1, s'use avec le temps) et avancement de la dameuse (0..1) ; show = hiver */
+  setGroom(level, prog, show = true) {
+    this.groom = level; this.gprog = prog;
+    const n = this.path.length - 1, on = show && level > 0.02 && prog > 0.001;
+    this.groomMesh.visible = on; if (!on) return;
+    this.groomMesh.geometry.setDrawRange(0, Math.floor(prog * n) * (this.cols - 1) * 6); this.gmat.opacity = 0.85 * level;
+  }
   setLevel(lv) {
     const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
     this.rmat.opacity = lv === 3 ? 0.42 : 0.5;
@@ -95,7 +112,7 @@ export class Piste {
   get start() { return this.path[0]; }
   get end() { return this.path[this.path.length - 1]; }
   toJSON() { return { lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
-  dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); }
+  dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); this.gmat.dispose(); }
 }
 
 /* ---------- Silhouette de skieur (géométrie fusionnée, couleurs par sommet) ---------- */
@@ -120,7 +137,7 @@ function bikeGeo(jacket, helmet) {                                    // vétét
   G.push(part(0.23, 0.23, 0.23, 0, 1.62, 0.3, SKIN), part(0.28, 0.13, 0.32, 0, 1.74, 0.3, helmet));
   const g = mergeGeometries(G); G.forEach((x) => x.dispose()); return g;
 }
-function bodyGeo(jacket, seated, helmet, noSki) {
+export function bodyGeo(jacket, seated, helmet, noSki) {
   const P = 0x1b2230, SKIN = 0xe3b894, SKI = 0x23272e, G = [];
   if (!seated) {
     G.push(part(0.2, 0.82, 0.26, -0.13, 0.43, 0, P), part(0.2, 0.82, 0.26, 0.13, 0.43, 0, P));      // jambes
@@ -148,10 +165,11 @@ const _a = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Eule
 
 export class Skiers {
   constructor(scene, h, getLifts, getPistes) {
+    this.stats = { accidents: 0, rescued: 0, unattended: 0 };
     Object.assign(this, { h, getLifts, getPistes, list: [], acc: 0, revenue: 0, queues: new Map(), lastMin: -1 });
     this.group = new THREE.Group(); scene.add(this.group);
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
-    this.summer = false;
+    this.summer = false; this.dark = false; this.bonus = 1;
     this.sched = { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };     // horaires du domaine (modifiés depuis la tablette)
     this.geo = JACKETS.map((j, i) => { const h = JACKETS[(i + 3) % JACKETS.length]; return { stand: bodyGeo(j, false, h), seat: bodyGeo(j, true, h), bike: bikeGeo(j, h), seatS: bodyGeo(j, true, h, true) }; });
   }
@@ -163,10 +181,11 @@ export class Skiers {
   get count() { return this.list.length; }
   byLevel() { const r = [0, 0, 0, 0]; this.list.forEach((s) => r[s.skill]++); return r; }
   queued(l) { return this.queues.get(l)?.length || 0; }
+  removeSkier(s) { const i = this.list.indexOf(s); if (i >= 0) { this.list.splice(i, 1); this.group.remove(s.m); } }
   inPiste(p) { return this.list.filter((s) => s.piste === p).length; }
 
   /* ---- Choix de la clientèle : un niveau vient s'il existe une piste de ce niveau desservie par une remontée en marche ---- */
-  served(p, lifts) { return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
+  served(p, lifts) { if (this.dark && !p.lit) return false; return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
   attraction(lifts, pistes) {
     const a = [0, 0, 0, 0];
     for (const p of pistes) if (this.served(p, lifts)) a[p.lv] = 1;
@@ -175,7 +194,7 @@ export class Skiers {
   target(lifts, a) {
     let cap = 0; for (const l of lifts) if (l.running && !l.emergency) cap += CAP[l.key] || 20;
     const share = a.reduce((s, v, i) => s + v * WEIGHT[i], 0), wd = this.sched.day % 7;
-    return Math.min(200, Math.round(cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85)));     // week-end plus chargé
+    return Math.min(200, Math.round(cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85) * this.bonus));     // week-end plus chargé
   }
 
   force(n) { for (let i = 0; i < n; i++) this.spawn([1, 1, 1, 1], true); }
@@ -198,7 +217,8 @@ export class Skiers {
   pistesFor(s, pistes, near) {                               // pistes accessibles à ce niveau, départ proche de near
     const out = [];
     for (const p of pistes) {
-      const w = p.lv === s.skill ? 3 : p.lv === s.skill - 1 ? 1 : p.lv < s.skill ? 0.2 : 0;
+      if (this.dark && !p.lit) continue;                          // la nuit : seulement les pistes éclairées
+      const w = (p.lv === s.skill ? 3 : p.lv === s.skill - 1 ? 1 : p.lv < s.skill ? 0.2 : 0) * (1 + 0.6 * (p.groom || 0) * (p.gprog || 0));
       if (!w || (near && Math.hypot(p.start.x - near.x, p.start.z - near.z) > 110)) continue;
       out.push([p, w]);
     }
@@ -345,6 +365,11 @@ export class Skiers {
           break;
         }
         case "ski": this.ski(s, dt); break;
+        case "down":                                                                       // blessé : attend les secours
+          s.downT += dt;
+          if (!s.helped && s.downT > 200) { s.st = "leave"; this.stats.unattended++; this.revenue -= 250; this.onUnattended?.(s); }
+          break;
+        case "carried": break;                                                             // position pilotée par la flotte (traîneau)
         case "leave": {
           const d = this.move(s, rnd(-1, 1) * 0 + 0, 24, 4.5, dt);
           if (d < 3) { this.drop(s); this.list.splice(i, 1); continue; }
@@ -356,6 +381,7 @@ export class Skiers {
       m.visible = vis;
       m.position.set(s.x, s.y, s.z);
       if ((s.st === "ride" || (s.st === "board" && s.seated)) && s.veh) { m.quaternion.copy(s.veh.g.quaternion); if (s.lift.T.kind !== "chair") m.rotation.set(0, s.lift.yaw, 0); }
+      else if (s.st === "down" || s.st === "carried") { _e.set(-1.5, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); m.position.y += 0.22; }
       else { _e.set(s.lean || 0, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); }
     }
     this.lastMin = min;
@@ -364,7 +390,8 @@ export class Skiers {
   ski(s, dt) {
     const p = s.piste; if (!p) { s.st = "choose"; return; }
     p.at(s.d, 0, _o);
-    const vmax = VMAX[s.skill] * (0.8 + 0.25 * (s.skill === p.lv ? 1 : 0)), tv = clamp(2.6 + _o.s * 34, 2.2, vmax);
+    const gm = (p.groom || 0) * (p.gprog || 0);
+    const vmax = VMAX[s.skill] * (0.8 + 0.25 * (s.skill === p.lv ? 1 : 0)) * (1 + 0.12 * gm), tv = clamp(2.6 + _o.s * 34, 2.2, vmax);
     s.v += (tv - s.v) * Math.min(1, dt * 1.6);
     s.d += s.v * dt;
     s.ph += dt * s.fq * (0.6 + s.v * 0.12);
@@ -375,6 +402,12 @@ export class Skiers {
     s.x = nx; s.z = nz; s.y = this.h(nx, nz);
     s.lean = this.summer ? 0.06 : 0.28 + Math.min(0.2, s.v * 0.012);
     this.pose(s, false);
+    if (this.accidents !== false) {                                   // chute : plus probable sur une piste trop dure, moins sur piste damée
+      const mis = s.skill < p.lv ? 3 + 3 * (p.lv - s.skill) : s.skill > p.lv ? 0.5 : 1, risk = 0.00022 * (s.v / 10) * mis * (1 - 0.6 * gm) * dt * 60 / 60;
+      if (Math.random() < risk && this.list.filter((q) => q.st === "down" || q.st === "carried").length < 3) {
+        s.st = "down"; s.downT = 0; s.v = 0; s.helped = false; s.lean = 0; this.pose(s, false); this.stats.accidents++; this.onAccident?.(s, p); return;
+      }
+    }
     if (s.d >= p.len - 2) { s.st = "choose"; s.lean = 0; s.piste = null; s.atTop = false; }
   }
 }

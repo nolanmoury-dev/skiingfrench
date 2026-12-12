@@ -2,9 +2,22 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SkiingFrench">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>
+/* Installation (PWA) : on garde l'événement du navigateur pour l'utiliser depuis le menu ; hors ligne grâce au service worker */
+window.__bip = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.__bip = e; document.dispatchEvent(new Event("bip")); });
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
 <title>SkiingFrench – Resort Management</title>
-<link rel="icon" href="assets/logo.jpeg">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -28,7 +41,9 @@
       <button id="btn-cont" class="btn" disabled>Continuer</button>
       <button class="btn" disabled>Options</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
+      <button id="btn-install" class="btn ghost hidden">Installer l'application</button>
     </nav>
+    <p id="ios-hint" class="version hidden">iPhone / iPad : touche Partager <b>⎙</b> puis « Sur l'écran d'accueil » pour installer.</p>
     <p class="version">Version 0.5 · tablette, saisons</p>
   </section>
 </main>
@@ -67,6 +82,7 @@
             <button class="app" data-app="lifts"><i>🚡</i><span>Remontées</span></button>
             <button class="app" data-app="pistes"><i>⛷️</i><span>Pistes</span></button>
             <button class="app" data-app="eq"><i>🛠️</i><span>Équipements</span></button>
+            <button class="app" data-app="flotte"><i>🚜</i><span>Flotte</span></button>
           </div>
         </div>
 
@@ -75,6 +91,7 @@
           <section class="block">
             <h3>Horaires d'ouverture</h3>
             <p class="empty" id="g-now"></p>
+            <label class="sw"><input type="checkbox" id="g-autogroom"><i></i><span>Damage automatique à la fermeture</span></label>
             <label class="sw"><input type="checkbox" id="g-auto"><i></i><span>Ouverture et fermeture automatiques des remontées</span></label>
             <label class="range">Ouverture : <b id="g-open-t">08:30</b> <input type="range" id="g-open" min="360" max="720" step="30" value="510"></label>
             <label class="range">Fermeture : <b id="g-close-t">17:00</b> <input type="range" id="g-close" min="840" max="1320" step="30" value="1020"></label>
@@ -118,6 +135,15 @@
             <div id="eq-list" class="list"><p class="empty">Aucun équipement posé.</p></div>
         <div id="eq-build" class="grid"></div>
         <p class="empty">Clique sur la montagne pour poser (plusieurs de suite), Échap pour arrêter.</p>
+          </section>
+        </div>
+
+        <div class="t-view hidden" data-view="flotte">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Flotte et secours</h2></header>
+          <section class="block">
+            <div id="fl-box" class="stats"></div>
+            <div class="presets"><button class="btn go" id="fl-groom">🚜 Damer toutes les pistes</button></div>
+            <p class="empty">Entrepôt : les camions partent sur chaque chantier. Garage : les dameuses damment sur demande (bouton « Damer » dans Pistes). Poste de secours : une motoneige et 2 secouristes interviennent sur les blessés. Construis ces bâtiments dans Équipements.</p>
           </section>
         </div>
 
@@ -218,6 +244,19 @@
     <div class="row"><button id="lp-del" class="btn ghost">Démolir</button></div>
   </aside>
   <div id="pbar" class="pbar hidden"><span id="pbar-t"></span><button id="pbar-ok" class="btn go">Terminer</button><button id="pbar-no" class="btn ghost">Annuler</button></div>
+  <div id="touch" class="touch hidden">
+    <div id="joy" class="joy"><i id="joyk"></i></div>
+    <div class="tbtns">
+      <button id="tb-r" class="hidden" title="Tourner">⟳</button>
+      <button id="tb-x" class="hidden" title="Annuler">✕</button>
+      <button id="tb-up" class="hidden" title="Monter">▲</button>
+      <button id="tb-dn" class="hidden" title="Descendre">▼</button>
+      <button id="tb-k" class="hidden" title="Skis">⛷</button>
+      <button id="tb-b" class="hidden" title="Embarquer">🚡</button>
+      <button id="tb-e" class="hidden" title="Pupitre">🎛</button>
+      <button id="tb-cam" title="Vue à pied / aérienne">👣</button>
+    </div>
+  </div>
   <div id="toast" class="toast hidden"></div>
   <div id="prompt" class="prompt hidden"></div>
   <footer class="help" id="help"></footer>
