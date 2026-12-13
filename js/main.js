@@ -980,6 +980,12 @@ const norm = (t) => t.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u0
 function answer(code) {
   if (code === "ETE") { if (season === "ete") return "Service météo : « Il fait déjà beau, c'est déjà l'été ! »"; setSeason("ete"); return "Service météo : « Compris, l'été arrive ! La neige fond… »"; }
   if (code === "HIVER") { if (season === "hiver") return "Service météo : « Il neige déjà, c'est l'hiver ! »"; setSeason("hiver"); return "Service météo : « Compris, la neige revient ! »"; }
+  if (code === "ALLDOUDOU") {
+    if (!traffic.stops.length) return "Office du tourisme : « Aucun arrêt de bus ni parking sur la route : personne ne peut venir ! »";
+    const late = skiers.min >= skiers.sched.close - 180;
+    skiers.callRush(250, skiers.sched.day + (late ? 1 : 0));
+    return late ? "Office du tourisme : « Compris, 250 skieurs demain dès l'ouverture ! »" : "Office du tourisme : « Compris, 250 skieurs arrivent en bus et en voiture ! »";
+  }
   if (code === "112") return "Centre de secours : aucun accident signalé sur le domaine.";
   if (code === "15") return "SAMU : pas d'urgence en cours sur le domaine.";
   if (code === "18") return "Pompiers : tout est calme sur les pistes.";
@@ -1064,7 +1070,7 @@ buildWorld(newSeed());
 
 skiers = new Skiers(scene, height, () => lifts.filter((l) => !l.building), () => pistes);
 skiers.sched = sched;
-skiers.road = road; skiers.onTicket = (v) => earn("Forfaits", v); skiers.exitFor = (s) => traffic.exitPoint(s);
+skiers.road = road; skiers.onTicket = (v) => earn("Forfaits", v); skiers.exitFor = (s) => traffic.exitPoint(s); skiers.onExit = (st) => traffic.board(st);
 traffic = new Traffic(scene, height, road, skiers, (x, z, yaw, hw, hd) => height.level(x, z, yaw, hw, hd)); traffic.onIncome = (c, v) => earn(c, v); traffic.onArrive = (x, z) => audio.sfx("horn", Math.exp(-Math.hypot(camera.position.x - x, camera.position.z - z) / 90));
 fx = new Effects(scene, height, TOUCH ? 2 : 3);
 fleet = new Fleet(scene, height, () => pistes, () => skiers);
