@@ -983,8 +983,8 @@ function answer(code) {
   if (code === "ALLDOUDOU") {
     if (!traffic.stops.length) return "Office du tourisme : « Aucun arrêt de bus ni parking sur la route : personne ne peut venir ! »";
     const late = skiers.min >= skiers.sched.close - 180;
-    skiers.callRush(250, skiers.sched.day + (late ? 1 : 0));
-    return late ? "Office du tourisme : « Compris, 250 skieurs demain dès l'ouverture ! »" : "Office du tourisme : « Compris, 250 skieurs arrivent en bus et en voiture ! »";
+    skiers.addExtra(250);
+    return late ? "Office du tourisme : « Compris, +250 skieurs demain dès l'ouverture ! »" : "Office du tourisme : « Compris, +250 skieurs arrivent en bus et en voiture ! »";
   }
   if (code === "112") return "Centre de secours : aucun accident signalé sur le domaine.";
   if (code === "15") return "SAMU : pas d'urgence en cours sur le domaine.";
@@ -1035,7 +1035,7 @@ $("s-cheat").onchange = (e) => { applyCheat(e.target.checked); toast(e.target.ch
 document.querySelectorAll("[data-ts]").forEach((b) => (b.onclick = () => setTimeScale(+b.dataset.ts)));
 $("c-hour").onclick = () => { advance(60); toast("+1 heure : " + hhmm(gameMin)); };
 $("c-day").onclick = () => { advance(1440 - gameMin + 8 * 60); toast(`Jour suivant : ${DAYS_LONG[gameDay % 7]}, ${hhmm(gameMin)}.`); };
-$("c-crowd").onclick = () => { if (!playing) return; skiers.force(50); toast("+50 clients arrivés au village."); };
+$("c-crowd").onclick = () => { if (!playing) return; if (traffic.stops.length) { skiers.addExtra(300); toast("+300 clients en route (bus et voitures)."); } else { skiers.force(300); toast("+300 clients arrivés au village."); } };
 $("c-empty").onclick = () => { skiers.clear(); toast("Domaine vidé."); };
 $("c-season").onclick = () => { setSeason(season === "ete" ? "hiver" : "ete"); toast(season === "ete" ? "Passage à l'été." : "Passage à l'hiver."); };
 $("c-runall").onclick = () => { if (!lifts.length) return toast("Aucune remontée construite."); toast(`${startAll()} remontée(s) démarrée(s).`); };
