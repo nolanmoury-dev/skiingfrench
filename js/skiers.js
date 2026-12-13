@@ -195,7 +195,7 @@ export class Skiers {
     let cap = 0; for (const l of lifts) if (l.running && !l.emergency) cap += CAP[l.key] || 20;
     const share = a.reduce((s, v, i) => s + v * WEIGHT[i], 0), wd = this.sched.day % 7;
     const n = cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85) * this.bonus * Math.pow(PASS / this.price, 0.9);     // week-end plus chargé ; un forfait cher décourage
-    return Math.min(200, 10 + 2.2 * this.stopCap, Math.round(n));                          // le nombre de skieurs dépend de la capacité des arrêts de bus et parkings
+    return Math.round(Math.min(200, 10 + 2.2 * this.stopCap, Math.round(n)) * (this.wmul ?? 1) * (this.rate ?? 1));                          // le nombre de skieurs dépend de la capacité des arrêts de bus et parkings
   }
 
   addExtra(n) { this.extra = (this.extra || 0) + n; }                 // n skieurs de plus, qui arriveront en bus / voiture
@@ -239,7 +239,6 @@ export class Skiers {
     return best;
   }
   choose(s, lifts, pistes) {
-    s.avoid = null;
     if (this.min >= s.leaveAt || this.min < this.sched.open - 30) { s.st = "leave"; return; }
     const here = this.pistesFor(s, pistes, s);                // piste qui démarre ici (en haut d'une remontée) ?
     if (s.atTop && here.length) {
@@ -248,6 +247,7 @@ export class Skiers {
       s.atTop = false; s.piste = pick; s.d = 0; s.v = 1; s.st = "go"; s.goal = { x: pick.start.x, z: pick.start.z, then: "ski" }; return;
     }
     const l = this.pickLift(s, lifts, pistes);
+    s.avoid = null;
     if (l) { s.lift = l; s.wait = 0; s.st = "go"; s.goal = { lift: l, then: "queue" }; return; }
     s.t += 1; s.st = "idle"; s.idle = 0;
   }
@@ -315,11 +315,11 @@ export class Skiers {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const s = this.list[i], m = s.m;
       if (s.lift && !lifts.includes(s.lift) && (s.st === "queue" || s.st === "board" || s.st === "ride")) { s.st = "choose"; s.veh = null; this.pose(s, false); s.y = this.h(s.x, s.z); }
-      if (min >= NIGHT - 60 && s.st !== "leave" && s.st !== "ride" && s.st !== "board") s.st = "leave";     // dernière heure : tout le monde rentre
+      if ((min >= NIGHT - 60 || this.storm) && s.st !== "leave" && s.st !== "ride" && s.st !== "board" && s.st !== "busw" && s.st !== "tobus") s.st = "leave";     // dernière heure : tout le monde rentre
       switch (s.st) {
         case "choose": this.choose(s, lifts, pistes); break;
         case "idle": {                                                                    // rien à faire ici : patiente, puis rentre
-          s.idle += dt; if (s.idle > 3) { s.idle = 0; this.choose(s, lifts, pistes); if (s.st === "idle" && ++s.t > 8) s.st = "leave"; }
+          s.idle += dt; if (s.idle > 3) { s.idle = 0; this.choose(s, lifts, pistes); if (s.st === "idle" && ++s.t > 30) s.st = "leave"; }
           break;
         }
         case "go": {
@@ -346,7 +346,7 @@ export class Skiers {
           this.slot(l, idx, _o); const d = this.move(s, _o.x, _o.z, 2.6, dt);
           s.ready = idx < SEATS[l.key] + 5 && d < 1.5;                                    // les premiers de la file sont prêts à embarquer
           s.wait += dt; if (!l.running || l.emergency) s.wait += dt * 2;
-          if (s.wait > 140 && (!l.running || l.emergency || s.wait > 220)) { q.splice(idx, 1); s.avoid = l; s.st = "choose"; }
+          if (s.wait > 260 && (!l.running || l.emergency || s.wait > 480)) { q.splice(idx, 1); s.avoid = l; s.st = "choose"; }
           break;
         }
         case "board": {
@@ -383,7 +383,15 @@ export class Skiers {
         case "carried": break;                                                             // position pilotée par la flotte (traîneau)
         case "leave": {
           const ex = this.exitFor?.(s) || { x: 0, z: 24 }, d = this.move(s, ex.x, ex.z, 4.5, dt);
-          if (d < 3) { if (ex.st) this.onExit?.(ex.st); this.drop(s); this.list.splice(i, 1); continue; }
+          if (d < 3) { if (ex.st) { s.st = "busw"; s.wt = 0; s.st0 = ex.st; this.onExit?.(ex.st, s); break; } this.drop(s); this.list.splice(i, 1); continue; }
+          break;
+        }
+        case "busw": s.wt += dt; if (s.wt > 600) { this.drop(s); this.list.splice(i, 1); continue; } break;          // attend le bus / sa voiture, visible à l'arrêt
+        case "tobus": {                                                                    // monte dans le bus ou la voiture
+          const t = s.tgt;
+          if (!t || !t.m.parent) { this.drop(s); this.list.splice(i, 1); continue; }
+          const d = this.move(s, t.m.position.x, t.m.position.z, 3.6, dt);
+          if (d < 2.2) { t.pend--; this.drop(s); this.list.splice(i, 1); continue; }
           break;
         }
       }
