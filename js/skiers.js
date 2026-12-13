@@ -198,7 +198,7 @@ export class Skiers {
     return Math.min(200, 10 + 2.2 * this.stopCap, Math.round(n));                          // le nombre de skieurs dépend de la capacité des arrêts de bus et parkings
   }
 
-  callRush(n, day) { this.rush = n; this.rushDay = day; }
+  addExtra(n) { this.extra = (this.extra || 0) + n; }                 // n skieurs de plus, qui arriveront en bus / voiture
   force(n) { for (let i = 0; i < n; i++) this.spawn([1, 1, 1, 1], true); }
   arrive(x, z) { return this.spawn(this.lastA, false, { x, z }); }
   spawn(a, free, at) {
@@ -303,7 +303,7 @@ export class Skiers {
     const { open, close } = this.sched, NIGHT = Math.min(1439, close + 150), CLOSE = Math.max(open + 60, close - 180), OPEN = open;
     const day = min >= OPEN && min < NIGHT;
     const a = this.attraction(lifts, pistes); this.lastA = a;
-    this.tgt = this.rush && this.rushDay === this.sched.day ? this.rush : this.target(lifts, a);          // appel ALLDOUDOU : afflux imposé pour la journée
+    this.tgt = this.target(lifts, a);
     if (!this.stopMode && this.openToday && min >= OPEN && min <= CLOSE && this.list.length < Math.min(this.tgt, 12)) {      // sans arrêt de bus : quelques piétons du village seulement                    // arrivées étalées dans la matinée
       this.acc += dt * rnd(0.15, 0.4);
       while (this.acc >= 1) { this.acc--; this.spawn(a); }
