@@ -248,3 +248,27 @@ input { -webkit-user-select: text; user-select: text; }
 .saves{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 #chip-money { font-weight: 700; }
 #mapcanvas { width: min(100%, calc(100vh - 190px)); margin: 0 auto; }
+
+/* tutoriel guidé */
+.tuto { position: fixed; inset: 0; z-index: 300; pointer-events: none; }
+.tuto.hidden { display: none; }
+.tu-d { position: fixed; background: rgba(4, 12, 34, .76); pointer-events: auto; touch-action: none; }
+.tu-ring { position: fixed; border: 3px solid #ffd34d; border-radius: 14px; pointer-events: none; box-shadow: 0 0 0 4px rgba(255, 211, 77, .25), 0 0 24px rgba(255, 211, 77, .8); animation: tupulse 1.1s ease-in-out infinite; }
+.tu-arrow { position: fixed; width: 36px; text-align: center; font-size: 34px; line-height: 40px; color: #ffd34d; text-shadow: 0 2px 6px #000; animation: tubob .7s ease-in-out infinite alternate; pointer-events: none; }
+.tu-bub { position: fixed; background: #0b1d44; border: 2px solid #ffd34d; color: #fff; border-radius: 14px; padding: 12px 14px; pointer-events: auto; box-shadow: 0 8px 30px #0008; }
+.tu-n { font-size: 12px; color: #ffd34d; } .tu-p { margin: 6px 0 10px; font-size: 15px; line-height: 1.35; } .tu-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+@keyframes tupulse { 50% { box-shadow: 0 0 0 8px rgba(255, 211, 77, .15), 0 0 34px rgba(255, 211, 77, 1); } }
+@keyframes tubob { to { transform: translateY(9px); } }
+/* montants qui s'envolent */
+.fm { position: fixed; z-index: 310; font-weight: 800; font-size: 22px; pointer-events: none; text-shadow: 0 2px 5px #000b; transform: translate(-50%, 0); animation: fmup 1.5s ease-out forwards; }
+.fm.neg { color: #ff4d4d; } .fm.pos { color: #3ddc84; }
+@keyframes fmup { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -80px) scale(1.15); } }
+#chip-money.flash-neg { animation: fneg .5s; } #chip-money.flash-pos { animation: fpos .5s; }
+@keyframes fneg { 30% { background: #b3261e; } } @keyframes fpos { 30% { background: #1f8f4e; } }
+/* vigilance vent : jaune, orange, rouge */
+.chip.wind.w1 { background: #f5c518; color: #1b1b1b; border-color: #f5c518; font-weight: 700; }
+.chip.wind.w2 { background: #ff8a00; color: #111; border-color: #ff8a00; font-weight: 700; }
+.chip.wind.w3 { background: #e5251d; color: #fff; border-color: #e5251d; font-weight: 800; animation: blink 1s infinite alternate; }
+.topbar .icon-btn, .topbar .chip { white-space: nowrap; flex-shrink: 0; }
+.topbar { overflow: hidden; }
+@media (max-width: 1280px) { .topbar .title, #state { display: none; } }

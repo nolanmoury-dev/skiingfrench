@@ -48,6 +48,16 @@ export class Piste {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     this.ribbon = new THREE.Mesh(g, this.rmat); this.ribbon.renderOrder = 2; this.group.add(this.ribbon);
+    {                                                                       // deux lignes de couleur sur les bords de la piste (au lieu d'un aplat)
+      const ep = [], ei = [], EW = 0.5;
+      P.forEach((p, i) => {
+        for (const sg of [-1, 1]) for (const d of [-EW, EW]) { const s = sg * (PW / 2) + d, x = p.x + this.nx[i] * s, z = p.z + this.nz[i] * s; ep.push(x, h(x, z) + 0.55, z); }
+        if (i) for (let k = 0; k < 2; k++) { const a = (i - 1) * 4 + k * 2, b = i * 4 + k * 2; ei.push(a, a + 1, b, a + 1, b + 1, b); }
+      });
+      const eg = new THREE.BufferGeometry(); eg.setAttribute("position", new THREE.Float32BufferAttribute(ep, 3)); eg.setIndex(ei);
+      this.emat = new THREE.MeshBasicMaterial({ color: LEVELS[lv].c, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+      this.edges = new THREE.Mesh(eg, this.emat); this.edges.renderOrder = 2; this.group.add(this.edges); this._eg = eg;
+    }
     { // rayures de damage (velours côtelé), révélées au passage de la dameuse
       const gg = g.clone(), uv = []; P.forEach((p, i) => { for (let c = 0; c < C; c++) uv.push((c / (C - 1)) * 4, i * 0.1); });
       gg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); this.cols = C;
@@ -58,7 +68,7 @@ export class Piste {
       this.groomMesh = new THREE.Mesh(gg, this.gmat); this.groomMesh.renderOrder = 3; this.groomMesh.visible = false; this.group.add(this.groomMesh); this._gg = gg;
       this.groom = 0; this.gprog = 0;
     }
-    this.geos = [g, this._gg]; this.inst = [];
+    this.geos = [g, this._gg, this._eg]; this.inst = [];
     const poles = [], danger = [];                                          // piquets de couleur (bord gauche) et piquets danger
     for (let d = 0; d < total; d += 36) {
       const i = Math.min(N, Math.round(d / this.ds)), o = PW / 2 + 0.7;
@@ -98,8 +108,8 @@ export class Piste {
     this.groomMesh.geometry.setDrawRange(0, Math.floor(prog * n) * (this.cols - 1) * 6); this.gmat.opacity = 0.85 * level;
   }
   setLevel(lv) {
-    const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
-    this.rmat.opacity = lv === 3 ? 0.42 : 0.5;
+    const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.emat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
+    this.rmat.opacity = 0.1;                                                 // simple voile : la piste ne « bave » plus sur la neige
     this.name = `Piste ${LEVELS[lv].name} ${this.n}`;
   }
   /* point à l'abscisse d (m), décalé latéralement de off (m) */
@@ -112,7 +122,7 @@ export class Piste {
   get start() { return this.path[0]; }
   get end() { return this.path[this.path.length - 1]; }
   toJSON() { return { lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
-  dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); this.gmat.dispose(); }
+  dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.emat.dispose(); this.pmat.dispose(); this.gmat.dispose(); }
 }
 
 /* ---------- Silhouette de skieur (géométrie fusionnée, couleurs par sommet) ---------- */
@@ -176,6 +186,17 @@ export class Skiers {
   geoFor(s, seated) { const g = this.geo[s.ji]; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
   get openToday() { return !!this.sched.days[this.sched.day % 7]; }
+  /* rupture d'une remontée : les passagers tombent et deviennent blessés au sol */
+  injureRiders(l) {
+    let n = 0;
+    for (const s of this.list) {
+      if ((s.st !== "ride" && s.st !== "board") || s.lift !== l) continue;
+      const pax = s.veh?.pax; if (pax) { const k = pax.indexOf(s); if (k >= 0) pax.splice(k, 1); }
+      s.y = this.h(s.x, s.z); s.st = "down"; s.downT = 0; s.v = 0; s.helped = false; s.lean = 0; s.veh = null; s.lift = null; this.pose(s, false);
+      this.stats.accidents++; this.onAccident?.(s, { name: l.name }); n++;
+    }
+    return n;
+  }
   clear() { for (const s of this.list) this.group.remove(s.m); this.list = []; this.queues.clear(); this.acc = 0; }
   dispose() { this.clear(); this.geo.forEach((g) => Object.values(g).forEach((x) => x.dispose())); this.mat.dispose(); }
   get count() { return this.list.length; }

@@ -7,6 +7,7 @@ import { Effects } from "./effects.js";
 import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
 import { GameAudio } from "./audio.js";
 import { Weather, KINDS } from "./weather.js";
+import { Tuto } from "./tuto.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
 const $ = (id) => document.getElementById(id);
@@ -399,7 +400,7 @@ function refreshEq() {
     const r = document.createElement("div"); r.className = "prow";
     const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${EQ[e.type].label}${isBuilding(e.type) ? "" : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
     b.onclick = () => { closeAll(); if (mode === "orbit") { controls.target.set(e.x, height(e.x, e.z), e.z); camera.position.set(e.x + 25, height(e.x, e.z) + 18, e.z + 25); } };
-    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => removeEq(e);
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => { refund(EQ[e.type].cost, EQ[e.type].label); removeEq(e); };
     if (e.type === "canon_a_neige") { const t = document.createElement("button"); t.className = "btn mini"; t.textContent = e.on ? "Arrêter" : "Lancer"; t.onclick = () => { e.on = !e.on; refreshEq(); updateEquip(); }; r.append(b, t, d); } else r.append(b, d);
     box.append(r);
   }
@@ -471,7 +472,7 @@ function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.d
 let nextPiste = 1;
 function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
 function startPiste(lv) {
-  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); select(null);
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: LEVELS[lv].c === 0x1b1f27 ? 0x000000 : LEVELS[lv].c }));
   line.frustumCulled = false; line.visible = false; scene.add(line);
   pbuild = { lv, pts: [], line, cur: null };
@@ -508,7 +509,7 @@ function refreshPistes() {
     b.onclick = () => { closeAll(); if (mode === "orbit") { const m = p.path[p.path.length >> 1]; controls.target.set(m.x, m.y, m.z); camera.position.set(m.x + 90, m.y + 80, m.z + 90); } };
     const c = document.createElement("button"); c.className = "btn mini"; c.textContent = "Niveau"; c.title = "Changer la couleur";
     c.onclick = () => { p.setLevel((p.lv + 1) % 4); refreshPistes(); };
-    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => removePiste(p);
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => { refund(pisteCost(p.lv, p.len), p.name); removePiste(p); };
     const gm = document.createElement("button"); gm.className = "btn mini"; gm.textContent = "Damer"; gm.title = "Envoyer une dameuse";
     gm.onclick = () => { const er = fleet?.groom(p); toast(er || `Une dameuse part damer ${p.name}.`); setTimeout(refreshPistes, 50); };
     if (p.groom > 0.02) b.querySelector("span:last-child").prepend(`🧹 ${Math.round(p.groom * (p.gprog || 0) * 100)} % · `);
@@ -539,7 +540,22 @@ function earn(cat, v) { bank.money += v; bank.today[cat] = (bank.today[cat] || 0
 function spend(cat, cost, what) {
   if (settings.cheat) return true;
   if (bank.money < cost) { audio.sfx("error"); toast(`Pas assez d'argent : ${fmt(cost)} nécessaires, solde ${fmt(bank.money)}.`); return false; }
-  earn(cat, -cost); bank.assets += cost; bank.log.unshift(`−${fmt(cost)} · ${what}`); bank.log.length = Math.min(bank.log.length, 14); audio?.sfx("cash"); return true;
+  earn(cat, -cost); bank.assets += cost; bank.log.unshift(`−${fmt(cost)} · ${what}`); bank.log.length = Math.min(bank.log.length, 14); audio?.sfx("cash"); floatMoney("−" + fmt(cost), "neg"); return true;
+}
+/* montants qui s'envolent : rouge quand on dépense, vert quand on revend (50 % du prix) */
+let lastClick = { x: 0, y: 0, t: -9999 };
+document.addEventListener("pointerdown", (e) => { lastClick = { x: e.clientX, y: e.clientY, t: performance.now() }; }, true);
+function floatMoney(txt, cls) {
+  const el = document.createElement("div"); el.className = "fm " + cls; el.textContent = txt;
+  const c = $("chip-money").getBoundingClientRect(), near = performance.now() - lastClick.t < 1500;
+  el.style.left = (near ? lastClick.x : c.left + c.width / 2) + "px"; el.style.top = (near ? lastClick.y - 20 : c.bottom + 6) + "px";
+  document.body.append(el); setTimeout(() => el.remove(), 1600);
+  const chip = $("chip-money"); chip.classList.remove("flash-neg", "flash-pos"); void chip.offsetWidth; chip.classList.add(cls === "neg" ? "flash-neg" : "flash-pos");
+}
+function refund(cost, what) {
+  if (settings.cheat || !cost) return; const v = Math.round((cost * 0.5) / 10) * 10;
+  earn("Remboursements", v); bank.assets = Math.max(0, bank.assets - cost); bank.log.unshift(`+${fmt(v)} · ${what} (revente)`); bank.log.length = Math.min(bank.log.length, 14);
+  audio?.sfx("cash"); floatMoney("+" + fmt(v), "pos");
 }
 function runningCosts() {
   let r = 0; for (const l of lifts) if (l.running && !l.emergency && !l.building) r += (RUN[l.T.kind] || 0.8) * (l.speedPct / 100);
@@ -601,7 +617,7 @@ function focusLift(l) {
 }
 function endBuild() { if (build) { scene.remove(build.line); build.line.geometry.dispose(); build = null; } }
 function startBuild(key) {
-  closeAll(); if (mode === "fps") exitFps(); endBuild(); select(null);
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endEbuild(); select(null);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x2f6fb8 }));
   line.visible = false; line.frustumCulled = false; scene.add(line);
   build = { key, a: null, line, len: 0 };
@@ -694,10 +710,10 @@ function refreshUI() {
 }
 setInterval(refreshUI, 250);
 
-$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.storm && selected.T.kind !== "funi") return toast("💨 Vent trop fort : impossible de démarrer pendant la tempête."); selected.running = true; };
+$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
-$("lp-reset").onclick = () => { const l = selected; if (!l) return; if (l.fault) { if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return; l.fault = null; l.wear = Math.min(l.wear || 0, 300); } l.emergency = false; l.running = false; };
+$("lp-reset").onclick = () => { const l = selected; if (!l) return; if (l.fault) { if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return; l.fault = null; l.windBroke = false; l.wear = Math.min(l.wear || 0, 300); } l.emergency = false; l.running = false; };
 $("lp-rev").onclick = () => { const l = selected; if (!l) return; if (l.running && !l.emergency) return toast("Arrête la remontée avant la révision."); if (!spend("Réparations", revCost(l), "Révision " + l.name)) return; l.wear = 0; toast("Révision terminée : usure remise à zéro."); refreshUI(); };
 $("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
 const hallMode = (m) => { const l = selected; if (!l?.hall) return; if (l.mode === "off" && !(l.running && !l.emergency)) toast("Démarre la remontée : le câble tourne et les véhicules rentrent (ou sortent) un par un."); l.setMode(m); refreshUI(); };
@@ -706,7 +722,7 @@ $("lp-unstore").onclick = () => hallMode("unstore");
 document.querySelectorAll("[data-pct]").forEach((b) => (b.onclick = () => { if (selected) { selected.speedPct = +b.dataset.pct; $("lp-range").value = selected.speedPct; refreshUI(); } }));
 $("lp-start").addEventListener("click", refreshUI); $("lp-stop").addEventListener("click", refreshUI); $("lp-emerg").addEventListener("click", refreshUI); $("lp-reset").addEventListener("click", refreshUI); $("lp-rev").addEventListener("click", refreshUI);
 $("lp-range").addEventListener("input", refreshUI);
-$("lp-del").onclick = () => { const l = selected; if (l) { select(null); removeLift(l); refreshUI(); } };
+$("lp-del").onclick = () => { const l = selected; if (l) { refund(liftCost(l.key, l.L), l.name); select(null); removeLift(l); refreshUI(); } };
 $("lp-close").onclick = () => (consoleOpen ? closeConsole() : select(null));
 for (const [key, T] of Object.entries(TYPES)) {
   const b = document.createElement("button"); b.className = "btn"; b.textContent = T.label; b.title = `${T.min} à ${T.max} m`;
@@ -852,7 +868,7 @@ function startGame(data) {
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
   buildWorld(worldSeed); clearLifts(); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
-  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data) toast("🎯 Ouvre la tablette (,) → Objectifs : un guide pas à pas t'attend."); skiers.price = bank.price; $("fin-price").value = bank.price;
+  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data) { if (!settings.tutoDone) setTimeout(() => tuto.start(), 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
@@ -1000,13 +1016,27 @@ function setSeason(n, instant) {
 
 /* Météo : texte, vent (les remontées s'arrêtent en tempête), pannes et usure des remontées */
 function weatherUI() { const t = wx.label(season === "ete"); $("weather").textContent = t; $("st-weather").textContent = t; }
-function windTick() {
-  if (!wx.storm) return; let n = 0;
-  for (const l of lifts) if (l.running && l.T.kind !== "funi" && !l.building) { l.running = false; n++; }
-  if (n) { toast(`💨 ${wx.def.label} : ${n} remontée${n > 1 ? "s" : ""} arrêtée${n > 1 ? "s" : ""} par le vent.`); audio.sfx("alarm"); }
+/* Vent : logo de vigilance jaune / orange / rouge. En orange et rouge, une remontée qui tourne risque de se rompre (blessés parmi les passagers). */
+let windLast = 0;
+function windUI() {
+  const lv = wx.windLevel, c = $("chip-wind"); c.className = "chip wind" + (lv ? " w" + lv : " hidden"); c.textContent = ["", "⚠ Vent · jaune", "⚠ Vent fort · orange", "⚠ Tempête · rouge"][lv];
+  if (lv > windLast) {
+    if (lv === 3) toast("🔴 Vigilance ROUGE : vent violent. Arrête les remontées, elles peuvent se rompre !"); else if (lv === 2) toast("🟠 Vigilance ORANGE : vent fort. Risque de rupture si les remontées tournent."); else toast("🟡 Vigilance jaune : le vent se lève.");
+    if (lv >= 2) audio.sfx("alarm");
+  }
+  windLast = lv;
+}
+function windRisk(gm) {
+  const lv = wx.windLevel; if (lv < 2) return; const p = gm / (lv === 3 ? 45 : 500);
+  for (const l of lifts) if (l.running && !l.emergency && !l.building && l.T.kind !== "funi" && Math.random() < p) windBreak(l);
+}
+function windBreak(l) {
+  l.emergency = true; l.running = false; l.fault = "rupture sous l'effet du vent"; l.windBroke = true;
+  const n = skiers.injureRiders(l); earn("Amendes", -(5000 + 1500 * n));
+  toast(`💥 ${l.name} s'est rompue à cause du vent !` + (n ? ` ${n} blessé${n > 1 ? "s" : ""}.` : "") + " Il faudra la réparer."); audio.sfx("alarm");
 }
 const PANNES = ["défaut du variateur", "capteur de tension du câble", "usure du frein de service", "surchauffe du moteur", "défaut de la sécurité de gare", "capteur de pince"];
-const repairCost = (l) => Math.round((600 + 3 * l.L + (l.T.detach ? 600 : 0) + (l.T.kind === "cabin" ? 900 : 0)) / 50) * 50, revCost = (l) => Math.round(repairCost(l) * 0.5 / 50) * 50;
+const repairCost = (l) => Math.round((600 + 3 * l.L + (l.T.detach ? 600 : 0) + (l.T.kind === "cabin" ? 900 : 0)) * (l.windBroke ? 3 : 1) / 50) * 50, revCost = (l) => Math.round(repairCost(l) * 0.5 / 50) * 50;
 /* Objectifs (guide de départ puis défis récompensés) et avis des clients */
 const GOALS = [
   ["Pose un arrêt de bus, une gare routière ou un parking au bord de la route (Équipements)", () => traffic.stops.length > 0, 5000],
@@ -1077,7 +1107,7 @@ function answer(code) {
     skiers.addExtra(250);
     return late ? "Office du tourisme : « Compris, +250 skieurs demain dès l'ouverture ! »" : "Office du tourisme : « Compris, +250 skieurs arrivent en bus et en voiture ! »";
   }
-  const WXC = { SOLEIL: "clair", NUAGES: "nuageux", NEIGE: "neige", BROUILLARD: "brouillard", TEMPETE: "tempete", PLUIE: "pluie", ORAGE: "orage" };
+  const WXC = { SOLEIL: "clair", VENT: "vent", NUAGES: "nuageux", NEIGE: "neige", BROUILLARD: "brouillard", TEMPETE: "tempete", PLUIE: "pluie", ORAGE: "orage" };
   if (code in WXC) {
     const k = WXC[code], ete = season === "ete";
     if (ete && (k === "neige" || k === "tempete")) return "Service météo : « Pas de neige en été ! »";
@@ -1205,7 +1235,7 @@ renderer.setAnimationLoop(() => {
   if (playing) {
     wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
     if (Math.abs(wx.dark - wxApplied) > 0.01) { wxApplied = wx.dark; applyLight(); }
-    skiers.wmul = wx.crowd; skiers.storm = wx.storm; windTick(); faultTick(dt * (timeScale || 1));
+    skiers.wmul = wx.crowd; skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
   }
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
   {                                                    // la vitesse du temps accélère tout : remontées, hangars, skieurs, véhicules
@@ -1236,3 +1266,51 @@ renderer.setAnimationLoop(() => {
   help(); updatePrompt();
   renderer.render(scene, camera);
 });
+
+
+/* ---------- Tutoriel guidé : arrêt de bus → remontée → piste → démarrage ---------- */
+const tabletOpen = () => !$("tablet").classList.contains("hidden"), curView = () => document.querySelector(".t-view:not(.hidden)")?.dataset.view;
+const _tv = new THREE.Vector3();
+const scr = (p) => { _tv.set(p.x, height(p.x, p.z), p.z).project(camera); return { x: ((_tv.x + 1) / 2) * innerWidth, y: ((1 - _tv.y) / 2) * innerHeight }; };
+const holeAt = (p, s = 200) => { const q = scr(p); return { x: q.x - s / 2, y: q.y - s / 2, w: s, h: s }; };
+let tp = null;
+function tutoPts() {
+  if (tp) return tp;
+  const c = controls.target, r = road.near(c.x, c.z), R = { x: r.px, z: r.pz }, A = { x: R.x + 10, z: R.z + 75 }, B = { x: A.x + 95, z: A.z + 190 };
+  return (tp = { R, A, B, M: { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 } });
+}
+function tutoCam() { const { R, B } = tutoPts(), mx = (R.x + B.x) / 2, mz = (R.z + B.z) / 2, y = height(mx, mz); controls.target.set(mx, y, mz); camera.position.set(mx - 110, y + 250, mz - 200); controls.update(); }
+const appGet = (app, text, final) => {                     // chemin guidé : tablette → accueil → app → bouton voulu
+  if (!tabletOpen()) return { el: $("btn-tab"), text: "Ouvre la tablette de gestion." };
+  const v = curView();
+  if (v === app) return final ? final() : null;
+  if (v !== "home") return { el: document.querySelector(".t-view:not(.hidden) .t-back"), text: "Retourne à l'accueil de la tablette." };
+  return { el: document.querySelector(`.app[data-app="${app}"]`), text };
+};
+const scrolled = new WeakSet(), btn = (el, text) => { if (el && !scrolled.has(el)) { scrolled.add(el); el.scrollIntoView?.({ block: "center" }); } return { el, text }; };
+const canvasHole = (pt, text) => () => (tabletOpen() ? { el: document.querySelector("#tablet [data-close]"), text: "Ferme la tablette pour poser ça sur la montagne." } : { rect: holeAt(pt()), text });
+const eqBtn = (e) => [...$("eq-build").children].find((b) => b.textContent.startsWith(e));
+const tutoSteps = [
+  { info: "C'est parti", get: () => ({ text: "Bienvenue à SkiingFrench ! Je te guide pour ouvrir ta station : un arrêt de bus, une remontée, une piste, puis on démarre. Tout sera assombri sauf l'endroit où cliquer." }) },
+  { ok: () => tabletOpen() || ebuild || build || pbuild || traffic.stops.length, get: () => ({ el: $("btn-tab"), text: "Ouvre la tablette de gestion (bouton « Tablette » ou touche , )." }) },
+  { ok: () => (tabletOpen() && curView() === "eq") || ebuild || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.") },
+  { ok: () => ebuild?.type === "arret_bus" || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.", () => btn(eqBtn("🚏"), "Choisis « Arrêt de bus ». Les skieurs arrivent par la route.")) },
+  { enter: () => { tp = null; tutoPts(); tutoCam(); }, requires: () => ebuild?.type === "arret_bus" || traffic.stops.length, ok: () => traffic.stops.length > 0,
+    get: canvasHole(() => tutoPts().R, "Clique sur la route : l'arrêt se colle au bord, face à la route.") },
+  { ok: () => (tabletOpen() && curView() === "lifts") || build || lifts.length, get: () => appGet("lifts", "Ouvre l'app Remontées.") },
+  { ok: () => build?.key === "ts4" || lifts.length, get: () => appGet("lifts", "Ouvre l'app Remontées.", () => btn($("build-types").children[Object.keys(TYPES).indexOf("ts4")], "Choisis « Télésiège fixe 4 places ».")) },
+  { enter: tutoCam, requires: () => build?.key === "ts4" || lifts.length, ok: () => build?.a || lifts.length, get: canvasHole(() => tutoPts().A, "Clique ici : ce sera la gare du bas.") },
+  { enter: tutoCam, requires: () => build?.a || lifts.length, ok: () => lifts.length > 0, get: canvasHole(() => tutoPts().B, "Clique ici : la gare du haut (la remontée doit faire 150 à 1000 m).") },
+  { ok: () => (tabletOpen() && curView() === "pistes") || pbuild || pistes.length, get: () => appGet("pistes", "Ouvre l'app Pistes.") },
+  { ok: () => pbuild || pistes.length, get: () => appGet("pistes", "Ouvre l'app Pistes.", () => btn($("piste-build").children[0], "Choisis « Piste verte » (facile).")) },
+  { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 1 || pistes.length, get: canvasHole(() => ({ x: tutoPts().B.x - 22, z: tutoPts().B.z - 10 }), "Pose le 1er point de la piste, en haut (à côté de la remontée).") },
+  { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 2 || pistes.length, get: canvasHole(() => ({ x: tutoPts().M.x - 22, z: tutoPts().M.z }), "2e point, au milieu.") },
+  { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 3 || pistes.length, get: canvasHole(() => ({ x: tutoPts().A.x - 22, z: tutoPts().A.z + 6 }), "3e point, en bas.") },
+  { requires: () => pbuild || pistes.length, ok: () => pistes.length > 0, get: () => ({ el: $("pbar-ok"), text: "Clique sur « Terminer » pour créer la piste." }) },
+  { enter: tutoCam, requires: () => lifts.length, ok: () => selected || lifts.some((l) => l.running), get: canvasHole(() => tutoPts().A, "Clique sur la gare du bas de ta remontée : son pupitre s'ouvre.") },
+  { requires: () => lifts.length, ok: () => lifts.some((l) => l.running),
+    get: () => { const b = $("lp-start"); return b.getBoundingClientRect().width > 0 && !tabletOpen() ? { el: b, text: "Appuie sur « Démarrer » : la remontée tourne et les skieurs arrivent en bus." } : canvasHole(() => tutoPts().A, "Reclique sur la gare du bas pour rouvrir le pupitre.")(); } },
+  { info: "Terminer", get: () => ({ text: "Bravo, ta station ouvre ! Tablette → Objectifs te donne la suite (restaurant, pistes de nuit…), avec des récompenses. Surveille aussi le vent : en vigilance orange ou rouge, arrête les remontées." }) },
+];
+const tuto = new Tuto(tutoSteps, (skipped) => { settings.tutoDone = true; saveSettings(); if (!skipped) { toast("🎓 Tutoriel terminé !"); audio.sfx("cash"); } });
+$("btn-tuto").onclick = () => { if (!playing) return; closeAll(); endBuild(); endPbuild(); endEbuild(); select(null); tp = null; tuto.start(); };

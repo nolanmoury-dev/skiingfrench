@@ -58,6 +58,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
     <span class="chip" id="chip-money">💶 250 000 €</span>
     <button class="chip" id="btn-speed" title="Vitesse du temps">×1</button>
     <span class="chip" id="weather">Neige fraîche</span>
+    <span class="chip wind hidden" id="chip-wind"></span>
     <span class="chip" id="state">Vue aérienne</span>
     <span class="spacer"></span>
     <button id="btn-cam" class="icon-btn" title="Vue à pied (C)">Vue à pied</button>
@@ -220,6 +221,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <h3>Partie</h3>
             <p class="empty">Montagne <b id="seed">#0</b> : fixe pour toute la partie.</p>
             <select id="save-slot" class="btn" style="margin-bottom:8px"><option value="1">Emplacement 1</option><option value="2">Emplacement 2</option><option value="3">Emplacement 3</option></select>
+            <button id="btn-tuto" class="btn">🎓 Revoir le tutoriel</button>
             <button id="btn-save" class="btn">Enregistrer la partie</button>
             <p class="empty">Une sauvegarde automatique est faite chaque nuit.</p>
             <p class="empty" id="savedAt"></p>

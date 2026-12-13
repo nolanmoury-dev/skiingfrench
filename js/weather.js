@@ -4,14 +4,15 @@ import * as THREE from "three";
 export const KINDS = {
   clair:     { label: "Ensoleillé",  t: [-2, 25], fog: [350, 1100], dark: 0,    fall: 0,    crowd: 1.1,  wind: 0 },
   nuageux:   { label: "Nuageux",     t: [-4, 20], fog: [300, 1000], dark: 0.25, fall: 0,    crowd: 0.95, wind: 0.1 },
-  neige:     { label: "Chute de neige", t: [-6, 0], fog: [160, 650], dark: 0.4, fall: 0.55, crowd: 1,    wind: 0.15 },
+  neige:     { label: "Chute de neige", t: [-6, 0], fog: [160, 650], dark: 0.4, fall: 0.55, crowd: 1,    wind: 0.2 },
   brouillard:{ label: "Brouillard",  t: [-3, 14], fog: [30, 250],   dark: 0.45, fall: 0,    crowd: 0.6,  wind: 0 },
+  vent:      { label: "Vent fort",   t: [-5, 18], fog: [250, 900], dark: 0.2,  fall: 0,    crowd: 0.6,  wind: 0.65 },
   tempete:   { label: "Tempête de neige", t: [-12, 8], fog: [45, 300], dark: 0.65, fall: 1, crowd: 0.15, wind: 1, storm: true },
   pluie:     { label: "Pluie",       t: [0, 16],  fog: [150, 600],  dark: 0.45, fall: 0.6,  crowd: 0.55, wind: 0.2 },
   orage:     { label: "Orage",       t: [3, 17],  fog: [80, 400],   dark: 0.7,  fall: 1,    crowd: 0.15, wind: 1, storm: true },
 };
-const WINTER = [["clair", 35], ["nuageux", 20], ["neige", 25], ["brouillard", 10], ["tempete", 10]];
-const SUMMER = [["clair", 50], ["nuageux", 20], ["pluie", 15], ["brouillard", 5], ["orage", 10]];
+const WINTER = [["clair", 35], ["nuageux", 20], ["neige", 22], ["brouillard", 8], ["vent", 8], ["tempete", 7]];
+const SUMMER = [["clair", 45], ["nuageux", 20], ["pluie", 15], ["brouillard", 5], ["vent", 8], ["orage", 7]];
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export class Weather {
@@ -29,6 +30,7 @@ export class Weather {
   get crowd() { return this.def.crowd; }
   get storm() { return !!this.def.storm; }
   get windK() { return this.cur.wind; }
+  get windLevel() { const w = this.cur.wind; return w >= 0.9 ? 3 : w >= 0.5 ? 2 : w >= 0.15 ? 1 : 0; }      // 1 jaune · 2 orange · 3 rouge
   get dark() { return this.cur.dark; }
   label(summer) { return this.def.label + " · " + Math.round(this.def.t[summer ? 1 : 0]) + " °C"; }
   set(kind, until) { this.kind = kind; this.until = until; this.changed = true; }
