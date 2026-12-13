@@ -151,8 +151,8 @@ export class Traffic {
   get capacity() { return this.stops.reduce((s, q) => s + q.S.cap, 0); }
   addStop(e) {
     const S = STOPS[e.type], r = this.road.near(e.x, e.z);
-    const st = { e, S, type: e.type, r, sgn: r.sd >= 0 ? 1 : -1, bus: null, last: -99, cars: new Array(PARK_SLOTS.length).fill(null) };
-    st.pad = this.level?.(e.x, e.z, e.yaw, S.hw + 1, S.hd + 1);
+    const st = { e, S, type: e.type, r, sgn: r.sd >= 0 ? 1 : -1, bus: null, last: -99, waiting: 0, wsince: 0, cars: new Array(PARK_SLOTS.length).fill(null) };
+    st.pad = this.level?.(e.x, e.z, e.yaw, S.hw + 1, S.hd + 4, this.h(r.px, r.pz));   // plateforme à la hauteur de la route, cour d'entrée comprise
     st.floor = (st.pad ? st.pad.y : this.h(e.x, e.z)) + 0.05; e.o.position.y = st.floor;
     e.stop = st; this.stops.push(st); return st;
   }
@@ -164,18 +164,19 @@ export class Traffic {
   local(st, lx, lz) { const c = Math.cos(st.e.yaw), s = Math.sin(st.e.yaw); return { x: st.e.x + lx * c + lz * s, z: st.e.z - lx * s + lz * c }; }
   exitPoint(s) {                                                  // où partent les skieurs en fin de journée
     let best = null, bd = 1e9; for (const st of this.stops) { const d = Math.hypot(st.e.x - s.x, st.e.z - s.z); if (d < bd) { bd = d; best = st; } }
-    if (!best) return null; const p = this.local(best, 0, best.type === "parking" ? 0 : 1.2); return p;
+    if (!best) return null; const p = this.local(best, 0, best.type === "parking" ? 0 : 1.2); p.st = best; return p;
   }
-  clear() { for (const v of this.veh) this.group.remove(v.m); this.veh = []; this.incoming = 0; for (const st of this.stops) { st.bus = null; st.cars.fill(null); } }
+  board(st) { if (!st.waiting) st.wsince = this.min; st.waiting++; }                // un skieur attend le bus / sa voiture au départ
+  clear() { for (const v of this.veh) this.group.remove(v.m); this.veh = []; this.incoming = 0; for (const st of this.stops) { st.bus = null; st.waiting = 0; st.cars.fill(null); } }
   /* ---- ordres ---- */
-  sendBus(st, n) {
+  sendBus(st, n, pick) {
     const m = makeBus(), sStop = st.r.s, v0 = Math.max(-40, sStop - 360), lane = st.sgn * 2.5;
-    this.group.add(m); st.bus = { m, stop: st, kind: "bus", s: v0, v: 0, st: "in", n, left: n, t: 0, lane, incoming: n };
+    this.group.add(m); st.bus = { m, stop: st, kind: "bus", pick, s: v0, v: 0, st: "in", n, left: n, t: 0, lane, incoming: n };
     this.veh.push(st.bus); this.incoming += n; st.last = this.min;
   }
   sendCar(st, n, slot) {
     const m = makeCar(Math.floor(Math.random() * 8)), v0 = Math.max(-40, st.r.s - 300);
-    this.group.add(m); const v = { m, stop: st, kind: "car", s: v0, v: 0, st: "in", n, slot, t: 0, lane: st.sgn * 2.4, incoming: n, x: 0, z: 0, hd: 0, wp: [], leaveAt: this.skiers.sched.close - rnd(30, 80) };
+    this.group.add(m); const v = { m, stop: st, kind: "car", s: v0, v: 0, st: "in", n, slot, t: 0, lane: st.sgn * 2.4, incoming: n, x: 0, z: 0, hd: 0, wp: [], leaveAt: this.skiers.sched.close + rnd(100, 130) };
     st.cars[slot] = v; this.veh.push(v); this.incoming += n; st.last = this.min;
   }
   place(v, x, z, hd, dt) {
@@ -189,8 +190,12 @@ export class Traffic {
     let need = sk.tgt - sk.count - this.incoming;
     if (live && need > 3) for (const st of this.stops) {
       if (need <= 3) break;
-      if (st.S.kind === "bus" && !st.bus && min - st.last >= 3) { const n = Math.min(st.S.cap, need); this.sendBus(st, n); need -= n; }
+      if (st.S.kind === "bus" && !st.bus && min - st.last >= (sk.rush && sk.rushDay === sk.sched.day ? 1 : 3)) { const n = Math.min(st.S.cap, need); this.sendBus(st, n); need -= n; }
       else if (st.S.kind === "car" && min - st.last >= 0.6) { const f = st.cars.findIndex((c) => !c); if (f >= 0) { const n = Math.min(3, need); this.sendCar(st, n, f); need -= n; } }
+    }
+    for (const st of this.stops) {                                  // départs : bus de ramassage
+      if (min < open - 40) st.waiting = 0;
+      if (st.S.kind === "bus" && !st.bus && st.waiting > 0 && min - st.last >= 1 && (st.waiting >= Math.min(8, st.S.cap) || min - st.wsince >= 4)) this.sendBus(st, 0, true);
     }
     for (let i = this.veh.length - 1; i >= 0; i--) {
       const v = this.veh[i], st = v.stop, r = st.r;
@@ -199,7 +204,7 @@ export class Traffic {
         if (v.st === "in") { const tv = clamp(dist * 0.55, 0.0, 28); v.v += (tv - v.v) * Math.min(1, dt * 1.6); v.s += v.v * dt; if (dist < 0.6 && v.v < 0.4) { v.st = "drop"; v.t = 0; v.v = 0; this.onArrive?.(v.m.position.x, v.m.position.z); } }
         else if (v.st === "drop") {
           v.t += dt; while (v.left > 0 && v.t > 1 + (v.n - v.left) * 0.28) { v.left--; this.incoming--; const d = this.road.at(r.s, v.lane + st.sgn * 1.6), p = { x: d.x + d.tx * rnd(-3, 3) + d.nx * st.sgn * rnd(0, 1.5), z: d.z + d.tz * rnd(-3, 3) + d.nz * st.sgn * rnd(0, 1.5) }; sk.arrive(p.x, p.z); }
-          if (v.left <= 0 && v.t > 1 + v.n * 0.28 + 2) v.st = "out";
+          if (v.left <= 0 && v.t > (v.pick ? 9 : 1 + v.n * 0.28 + 2)) { if (v.pick) st.waiting -= Math.min(st.waiting, st.S.cap); v.st = "out"; }
         } else { v.v += (22 - v.v) * Math.min(1, dt * 0.8); v.s += v.v * dt; if (v.s > this.road.len + 30) { this.group.remove(v.m); this.veh.splice(i, 1); st.bus = null; continue; } }
         const p = this.road.at(v.s, v.lane); this.place(v, p.x, p.z, Math.atan2(p.tx, p.tz), dt);
       } else {
@@ -211,10 +216,10 @@ export class Traffic {
         } else if (v.st === "park" || v.st === "away") {
           const w = v.wp[0];
           if (w) { const dx = w.x - v.x, dz = w.z - v.z, d = Math.hypot(dx, dz); v.hd += clamp(wrap(Math.atan2(dx, dz) - v.hd), -2.4 * dt, 2.4 * dt); const sp = clamp(d * 1.2, 2, 7); v.x += Math.sin(v.hd) * sp * dt; v.z += Math.cos(v.hd) * sp * dt; if (d < 1) v.wp.shift(); }
-          else if (v.st === "park") { v.st = "parked"; v.t = 0; v.hd = st.e.yaw + slot.yaw; for (let k = 0; k < v.n; k++) { this.incoming--; const sp = this.local(st, slot.x + rnd(-1.4, 1.4), slot.z + (slot.z > 0 ? -3.2 : 3.2)); sk.arrive(sp.x, sp.z); } v.incoming = 0; this.onIncome?.("Parking", 6); }
+          else if (v.st === "park") { v.st = "parked"; v.t = 0; v.hd = st.e.yaw + slot.yaw; for (let k = 0; k < v.n; k++) { this.incoming--; const sp = this.local(st, slot.x + rnd(-1.4, 1.4), slot.z + (slot.z > 0 ? -3.2 : 3.2)); sk.arrive(sp.x, sp.z); } v.incoming = 0; v.n = 3; this.onIncome?.("Parking", 6); }
           else { v.st = "out"; v.v = 6; v.s = r.s - 14; }
           this.place(v, v.x, v.z, v.hd, dt);
-        } else if (v.st === "parked") { if (min >= v.leaveAt || min < open - 40) { v.st = "away"; const e1 = this.local(st, 0, STOPS.parking.hd + 2), a = this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5); v.wp = [a, e1, this.road.at(r.s - 14, v.lane)]; st.cars[v.slot] = null; } }
+        } else if (v.st === "parked") { v.t += dt; const go = st.waiting > 0 && v.t > 3; if (go) st.waiting -= Math.min(st.waiting, 3); if (go || min >= v.leaveAt || min < open - 40) { v.st = "away"; const e1 = this.local(st, 0, STOPS.parking.hd + 2), a = this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5); v.wp = [a, e1, this.road.at(r.s - 14, v.lane)]; st.cars[v.slot] = null; } }
         else {                                                       // out : repart sur la route
           v.v += (20 - v.v) * Math.min(1, dt); v.s += v.v * dt; const p = this.road.at(v.s, v.lane); this.place(v, p.x, p.z, Math.atan2(p.tx, p.tz), dt);
           if (v.s > this.road.len + 30) { this.group.remove(v.m); this.veh.splice(i, 1); }
