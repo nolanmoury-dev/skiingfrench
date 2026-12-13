@@ -54,6 +54,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
     <img src="assets/logo.jpeg" alt="" class="mini-logo">
     <strong class="title">SkiingFrench</strong>
     <span class="chip" id="clock">08:00</span>
+    <span class="chip" id="chip-money">💶 250 000 €</span>
     <button class="chip" id="btn-speed" title="Vitesse du temps">×1</button>
     <span class="chip" id="weather">Neige fraîche</span>
     <span class="chip" id="state">Vue aérienne</span>
@@ -83,6 +84,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <button class="app" data-app="lifts"><i>🚡</i><span>Remontées</span></button>
             <button class="app" data-app="pistes"><i>⛷️</i><span>Pistes</span></button>
             <button class="app" data-app="eq"><i>🛠️</i><span>Équipements</span></button>
+            <button class="app" data-app="finances"><i>💶</i><span>Finances</span></button>
             <button class="app" data-app="flotte"><i>🚜</i><span>Flotte</span></button>
           </div>
         </div>
@@ -144,6 +146,17 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
           </section>
         </div>
 
+        <div class="t-view hidden" data-view="finances">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Finances</h2></header>
+          <section class="block"><div id="fin-top" class="stats"></div></section>
+          <section class="block"><h3>Aujourd'hui</h3><div id="fin-lines"></div></section>
+          <section class="block"><h3>7 derniers jours</h3><div id="fin-hist" class="bars"></div><p class="empty">Bleu : recettes · rouge : dépenses.</p></section>
+          <section class="block"><h3>Prix du forfait journée : <span id="fin-price-v">45 €</span></h3>
+            <input type="range" id="fin-price" min="25" max="90" step="5" value="45" />
+            <p class="empty">Plus c'est cher, moins il y a de skieurs, mais chacun rapporte plus. Les arrêts de bus et parkings limitent le nombre de skieurs qui peuvent venir.</p></section>
+          <section class="block"><h3>Dernières dépenses</h3><div id="fin-log"></div></section>
+        </div>
+
         <div class="t-view hidden" data-view="flotte">
           <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Flotte et secours</h2></header>
           <section class="block">
@@ -172,6 +185,12 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <h3>Couleur de la tablette</h3>
             <div id="s-colors" class="swatches"></div>
             <label class="range">Couleur perso : <input type="color" id="s-color" value="#2f6fb8"></label>
+          </section>
+          <section class="block">
+            <h3>Son</h3>
+            <label class="sw"><input type="checkbox" id="s-sound"><i></i><span>Sons et bruitages</span></label>
+            <label class="sw"><input type="checkbox" id="s-music"><i></i><span>Musique d'ambiance</span></label>
+            <p class="empty">Volume</p><input type="range" id="s-vol" min="0" max="100" step="5" value="60" style="width:100%" />
           </section>
           <section class="block">
             <h3>Mode triche</h3>
@@ -207,9 +226,9 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
   </div>
   <div id="map" class="overlay hidden">
     <section class="mapbox">
-      <header><h2>Carte du domaine</h2><button class="icon-btn" data-close>Fermer</button></header>
+      <header><h2>Carte du domaine</h2><span class="mapbtns"><button class="icon-btn" id="map-zin" title="Zoom +">＋</button><button class="icon-btn" id="map-zout" title="Zoom −">−</button><button class="icon-btn" id="map-home" title="Vue d'ensemble">⌂</button><button class="icon-btn" data-close>Fermer</button></span></header>
       <canvas id="mapcanvas" width="560" height="560"></canvas>
-      <p class="legend">Nord en haut · courbes de niveau tous les 6 m · flèche rouge : toi · rond bleu : village</p>
+      <p class="legend">Molette ou pincement : zoom · glisser : déplacer · trait noir/vert : remontées en marche (rouge : arrêtées) · gris : route · flèche rouge : toi</p>
     </section>
   </div>
   <aside id="liftpanel" class="liftpanel hidden">
