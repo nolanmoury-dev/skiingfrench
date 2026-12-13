@@ -166,7 +166,7 @@ const _a = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Eule
 export class Skiers {
   constructor(scene, h, getLifts, getPistes) {
     this.stats = { accidents: 0, rescued: 0, unattended: 0 };
-    Object.assign(this, { h, getLifts, getPistes, list: [], acc: 0, revenue: 0, queues: new Map(), lastMin: -1 });
+    Object.assign(this, { h, getLifts, getPistes, list: [], acc: 0, revenue: 0, queues: new Map(), lastMin: -1, price: PASS, road: null, stopMode: false, stopCap: 0, lastA: [1, 1, 1, 1] });
     this.group = new THREE.Group(); scene.add(this.group);
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
     this.summer = false; this.dark = false; this.bonus = 1;
@@ -194,21 +194,23 @@ export class Skiers {
   target(lifts, a) {
     let cap = 0; for (const l of lifts) if (l.running && !l.emergency) cap += CAP[l.key] || 20;
     const share = a.reduce((s, v, i) => s + v * WEIGHT[i], 0), wd = this.sched.day % 7;
-    return Math.min(200, Math.round(cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85) * this.bonus));     // week-end plus chargé
+    const n = cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85) * this.bonus * Math.pow(PASS / this.price, 0.9);     // week-end plus chargé ; un forfait cher décourage
+    return Math.min(200, 10 + 2.2 * this.stopCap, Math.round(n));                          // le nombre de skieurs dépend de la capacité des arrêts de bus et parkings
   }
 
   force(n) { for (let i = 0; i < n; i++) this.spawn([1, 1, 1, 1], true); }
-  spawn(a, free) {
+  arrive(x, z) { return this.spawn(this.lastA, false, { x, z }); }
+  spawn(a, free, at) {
     const counts = this.byLevel(), tot = a.reduce((s, v, i) => s + v * WEIGHT[i], 0);
-    if (!tot) return;
+    if (!tot) return false;
     let r = Math.random() * tot, skill = 0;
     for (let i = 0; i < 4; i++) { r -= a[i] * WEIGHT[i]; if (r <= 0) { skill = i; break; } }
-    const cap = Math.ceil(this.tgt * (WEIGHT[skill] / tot)) + 1; if (!free && counts[skill] >= cap) return;
-    const x = rnd(-14, 14), z = rnd(12, 30), ji = Math.floor(Math.random() * JACKETS.length);
+    const cap = Math.ceil(this.tgt * (WEIGHT[skill] / tot)) + 1; if (!free && !at && counts[skill] >= cap) return false;
+    const x = at ? at.x : rnd(-14, 14), z = at ? at.z : rnd(12, 30), ji = Math.floor(Math.random() * JACKETS.length);
     const m = new THREE.Mesh(this.summer ? this.geo[ji].bike : this.geo[ji].stand, this.mat); m.scale.setScalar(rnd(0.92, 1.06)); m.frustumCulled = true;
     this.group.add(m);
     const s = { m, ji, skill, x, z, y: this.h(x, z), yaw: rnd(0, 6.28), st: "choose", t: 0, v: 0, leaveAt: rnd(this.sched.close - 60, this.sched.close), seated: false, wait: 0, seatI: 0, off: 0, ph: rnd(0, 6.28), fq: rnd(0.25, 0.5) };
-    this.list.push(s); this.revenue += PASS;
+    this.list.push(s); this.revenue += this.price; this.onTicket?.(this.price, s); return true;
   }
   pose(s, seated) { if (s.seated !== seated) { s.seated = seated; s.m.geometry = this.geoFor(s, seated); } }
   drop(s) { this.group.remove(s.m); }
@@ -228,6 +230,7 @@ export class Skiers {
     let best = null, bs = 1e9;
     for (const l of lifts) {
       if (!l.running || l.emergency || s.avoid === l) continue;
+      if (this.road && !this.road.crosswalks.length && this.road.side(s.x, s.z) !== this.road.side(l.A.x, l.A.z)) continue;           // pas de passage piéton : on ne traverse pas la route
       if (!this.pistesFor(s, pistes, l.B).length) continue;
       const q = this.queues.get(l)?.length || 0, sc = Math.hypot(s.x - l.A.x, s.z - l.A.z) + q * (12 / (SEATS[l.key] > 8 ? 4 : SEATS[l.key] || 1)) + rnd(0, 25);
       if (sc < bs) { bs = sc; best = l; }
@@ -298,9 +301,9 @@ export class Skiers {
     this.min = min;
     const { open, close } = this.sched, NIGHT = Math.min(1439, close + 150), CLOSE = Math.max(open + 60, close - 180), OPEN = open;
     const day = min >= OPEN && min < NIGHT;
-    const a = this.attraction(lifts, pistes);
+    const a = this.attraction(lifts, pistes); this.lastA = a;
     this.tgt = this.target(lifts, a);
-    if (this.openToday && min >= OPEN && min <= CLOSE && this.list.length < this.tgt) {                    // arrivées étalées dans la matinée
+    if (!this.stopMode && this.openToday && min >= OPEN && min <= CLOSE && this.list.length < Math.min(this.tgt, 12)) {      // sans arrêt de bus : quelques piétons du village seulement                    // arrivées étalées dans la matinée
       this.acc += dt * rnd(0.15, 0.4);
       while (this.acc >= 1) { this.acc--; this.spawn(a); }
     } else this.acc = 0;
@@ -322,7 +325,14 @@ export class Skiers {
           const g = s.goal; let tx, tz;
           if (g.lift) { this.slot(g.lift, (this.queues.get(g.lift)?.length || 0), _o); tx = _o.x; tz = _o.z; } else { tx = g.x; tz = g.z; }
           if (g.lift && (!lifts.includes(g.lift) || !g.lift.running || g.lift.emergency)) { s.st = "choose"; break; }
-          const d = this.move(s, tx, tz, 3.4, dt);
+          let d;
+          if (this.road && !s.cw) { const sS = this.road.side(s.x, s.z), sT = this.road.side(tx, tz); if (sS !== sT) { const cw = this.road.nearestCw(s.x, s.z); if (!cw) { s.avoid = g.lift || null; s.st = "choose"; break; } s.cw = { a: cw.end(sS), b: cw.end(sT), stage: 0, tgt: sT }; } }
+          if (s.cw) {                                                                      // traverse la route par le passage piéton
+            const c = s.cw, p = c.stage ? c.b : c.a; d = this.move(s, p.x, p.z, 3.4, dt);
+            if (d < 0.8) { if (!c.stage) c.stage = 1; else s.cw = null; }
+            break;
+          }
+          d = this.move(s, tx, tz, 3.4, dt);
           if (d < 1.2) {
             if (g.then === "queue") { const q = this.queues.get(g.lift) || []; this.queues.set(g.lift, q); q.push(s); s.st = "queue"; s.lift = g.lift; s.ready = false; s.wait = 0; }
             else { s.st = "ski"; s.d = 0; s.v = 1.5; s.off = rnd(-3, 3); }
@@ -371,7 +381,7 @@ export class Skiers {
           break;
         case "carried": break;                                                             // position pilotée par la flotte (traîneau)
         case "leave": {
-          const d = this.move(s, rnd(-1, 1) * 0 + 0, 24, 4.5, dt);
+          const ex = this.exitFor?.(s) || { x: 0, z: 24 }, d = this.move(s, ex.x, ex.z, 4.5, dt);
           if (d < 3) { this.drop(s); this.list.splice(i, 1); continue; }
           break;
         }
