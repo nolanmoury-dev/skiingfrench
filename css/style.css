@@ -235,3 +235,15 @@ input { -webkit-user-select: text; user-select: text; }
   .joy { width: 108px; height: 108px; }
 }
 .chip { white-space: nowrap; }
+
+.mapbtns { display: flex; gap: 6px; }
+#mapcanvas { touch-action: none; cursor: grab; }
+.frow { display: flex; justify-content: space-between; gap: 10px; padding: 5px 2px; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 13px; }
+.frow .pos { color: #4ee08b; } .frow .neg { color: #ff7a7a; }
+.bars { display: flex; gap: 8px; align-items: flex-end; min-height: 100px; }
+.bcol { display: flex; align-items: flex-end; gap: 2px; position: relative; padding-bottom: 16px; }
+.bcol i { width: 12px; display: block; border-radius: 3px 3px 0 0; } .bcol .up { background: #2f8cff; } .bcol .dn { background: #d8323b; }
+.bcol small { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 10px; opacity: .7; }
+#fin-price { width: 100%; accent-color: var(--accent, #2f8cff); }
+#chip-money { font-weight: 700; }
+#mapcanvas { width: min(100%, calc(100vh - 190px)); margin: 0 auto; }
