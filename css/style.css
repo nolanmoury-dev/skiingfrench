@@ -245,5 +245,6 @@ input { -webkit-user-select: text; user-select: text; }
 .bcol i { width: 12px; display: block; border-radius: 3px 3px 0 0; } .bcol .up { background: #2f8cff; } .bcol .dn { background: #d8323b; }
 .bcol small { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 10px; opacity: .7; }
 #fin-price { width: 100%; accent-color: var(--accent, #2f8cff); }
+.saves{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 #chip-money { font-weight: 700; }
 #mapcanvas { width: min(100%, calc(100vh - 190px)); margin: 0 auto; }
