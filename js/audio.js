@@ -63,7 +63,7 @@ export class GameAudio {
     const sm = (g, v, tc = 0.25) => g.gain.setTargetAtTime(v, T, tc);
     if (!s.playing) { sm(this.wind, 0.05); sm(this.crowd, 0); sm(this.liftHum, 0); sm(this.hiss, 0); sm(this.swish, 0); sm(this.engG, 0); sm(this.sirG, 0); sm(this.cableG, 0); this.musicTick(dt, s); return; }
     const cam = s.cam, fps = s.mode === "fps", alt = clamp((cam.y - 10) / 80, 0, 1);
-    sm(this.wind, (0.045 + 0.07 * alt + (s.skiing ? 0.05 : 0)) * (s.night ? 0.8 : 1));
+    sm(this.wind, (0.045 + 0.07 * alt + (s.skiing ? 0.05 : 0) + 0.22 * (s.storm || 0)) * (s.night ? 0.8 : 1));
     this.windF.frequency.setTargetAtTime(500 + 700 * alt, T, 0.5);
     sm(this.crowd, clamp(s.skiers / 90, 0, 1) * 0.1 * Math.exp(-Math.hypot(cam.x - s.hub.x, cam.z - s.hub.z) / 260));
     let lg = 0, nearSpeed = 0; for (const l of s.lifts) if (l.running) { const k = Math.exp(-Math.hypot(cam.x - l.x, cam.z - l.z) / 110); if (k > lg) { lg = k; nearSpeed = l.speed; } }
