@@ -39,6 +39,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
     <nav class="buttons">
       <button id="btn-new" class="btn primary">Nouvelle partie</button>
       <button id="btn-cont" class="btn" disabled>Continuer</button>
+      <div id="saves" class="saves"></div>
       <button class="btn" disabled>Options</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
       <button id="btn-install" class="btn ghost hidden">Installer l'application</button>
@@ -86,6 +87,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <button class="app" data-app="eq"><i>🛠️</i><span>Équipements</span></button>
             <button class="app" data-app="finances"><i>💶</i><span>Finances</span></button>
             <button class="app" data-app="flotte"><i>🚜</i><span>Flotte</span></button>
+            <button class="app" data-app="objectifs"><i>🎯</i><span>Objectifs</span></button>
           </div>
         </div>
 
@@ -157,6 +159,12 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
           <section class="block"><h3>Dernières dépenses</h3><div id="fin-log"></div></section>
         </div>
 
+        <div class="t-view hidden" data-view="objectifs">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Objectifs et avis</h2></header>
+          <section class="block"><h3>Avis des clients</h3><div id="go-rate"></div><div id="go-why"></div><p class="empty">Plus la note est haute, plus il y a de monde (3 étoiles = fréquentation normale).</p></section>
+          <section class="block"><h3>Objectifs</h3><div id="go-list"></div></section>
+        </div>
+
         <div class="t-view hidden" data-view="flotte">
           <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Flotte et secours</h2></header>
           <section class="block">
@@ -211,7 +219,9 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
           <section class="block">
             <h3>Partie</h3>
             <p class="empty">Montagne <b id="seed">#0</b> : fixe pour toute la partie.</p>
+            <select id="save-slot" class="btn" style="margin-bottom:8px"><option value="1">Emplacement 1</option><option value="2">Emplacement 2</option><option value="3">Emplacement 3</option></select>
             <button id="btn-save" class="btn">Enregistrer la partie</button>
+            <p class="empty">Une sauvegarde automatique est faite chaque nuit.</p>
             <p class="empty" id="savedAt"></p>
           </section>
         </div>
@@ -258,6 +268,8 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
       <button id="lp-emerg" class="btn danger wide">⚠ Arrêt d'urgence</button>
       <button id="lp-reset" class="btn wide hidden">Réarmer la remontée</button>
     </div>
+    <div class="row"><button id="lp-rev" class="btn wide">🔧 Révision</button></div>
+    <p class="empty" id="lp-wear"></p>
     <section id="lp-hall" class="hallbox hidden">
       <h3>Hangar</h3>
       <p class="empty" id="lp-hallinfo"></p>
