@@ -187,12 +187,14 @@ export class Traffic {
     this.min = min; const sk = this.skiers, { open, close } = sk.sched;
     // distribution
     const live = sk.openToday && min >= open && min <= close - 180;
-    let need = sk.tgt - sk.count - this.incoming;
-    if (live && need > 3) for (const st of this.stops) {
-      if (need <= 3) break;
-      if (st.S.kind === "bus" && !st.bus && min - st.last >= (sk.rush && sk.rushDay === sk.sched.day ? 1 : 3)) { const n = Math.min(st.S.cap, need); this.sendBus(st, n); need -= n; }
-      else if (st.S.kind === "car" && min - st.last >= 0.6) { const f = st.cars.findIndex((c) => !c); if (f >= 0) { const n = Math.min(3, need); this.sendCar(st, n, f); need -= n; } }
+    let base = Math.max(0, sk.tgt - sk.count - this.incoming), ex = sk.extra || 0;       // base : afflux normal ; ex : skieurs en plus (code ALLDOUDOU, triche)
+    const take = (n) => { const u = Math.min(n, base); base -= u; ex -= n - u; };
+    if (live && base + ex > 3) for (const st of this.stops) {
+      if (base + ex <= 3) break;
+      if (st.S.kind === "bus" && !st.bus && min - st.last >= (ex > 0 ? 1 : 3)) { const n = Math.min(st.S.cap, base + ex); this.sendBus(st, n); take(n); }
+      else if (st.S.kind === "car" && min - st.last >= (ex > 0 ? 0.2 : 0.6)) { const f = st.cars.findIndex((c) => !c); if (f >= 0) { const n = Math.min(3, base + ex); this.sendCar(st, n, f); take(n); } }
     }
+    sk.extra = Math.max(0, ex);
     for (const st of this.stops) {                                  // départs : bus de ramassage
       if (min < open - 40) st.waiting = 0;
       if (st.S.kind === "bus" && !st.bus && st.waiting > 0 && min - st.last >= 1 && (st.waiting >= Math.min(8, st.S.cap) || min - st.wsince >= 4)) this.sendBus(st, 0, true);
