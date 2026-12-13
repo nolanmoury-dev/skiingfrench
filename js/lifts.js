@@ -446,6 +446,7 @@ export class Lift {
 
   get status() {
     if (this.building) return "En construction";
+    if (this.fault) return "Panne : " + this.fault;
     if (this.emergency) return this.v > 0.01 ? "Arrêt d'urgence (freinage)" : "Arrêt d'urgence";
     if (this.running) return this.v < 0.98 * (this.speedPct / 100) ? "Démarrage" : "En service";
     return this.v > 0.01 ? "Arrêt en cours" : "À l'arrêt";
