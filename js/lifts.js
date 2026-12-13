@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { makeModel, EYE } from "./models.js";
+import { PARTS } from "./parts.js";
 
 /* Types de remontées (vitesses en m/s, longueurs en m) */
 export const TYPES = {
@@ -38,6 +39,27 @@ const TPL = {
 const RIDE = { tram: [0, -1.75, 0], funi: [0, 2.2, 0] };
 const TAGGEO = new THREE.BoxGeometry(0.22, 0.22, 0.22);
 
+/* Pièces fournies (pylône, gares) : géométries partagées, pièces tournantes centrées sur leur axe */
+const PM = {
+  steel: mat(0x9aa3ad, { metalness: 0.6, roughness: 0.4, side: THREE.DoubleSide }), dark: mat(0x2a2e35, { metalness: 0.4, roughness: 0.5, side: THREE.DoubleSide }),
+  rubber: mat(0x15171c, { roughness: 0.9, side: THREE.DoubleSide }), concrete: mat(0xb9bec6, { roughness: 0.9 }), white: mat(0xf4f7fb, { roughness: 0.5 }),
+  navy: mat(0x0f2a5c, { roughness: 0.5 }), red: mat(0xd8323b, { roughness: 0.5 }),
+};
+const PGEO = {};
+function part(set, name) {
+  const k = set + name; if (PGEO[k]) return PGEO[k];
+  const d = PARTS[set].find((x) => x[0] === name)[1], g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(d, 3)); g.computeVertexNormals(); g.computeBoundingBox();
+  const c = g.boundingBox.getCenter(new THREE.Vector3()), gc = g.clone().translate(-c.x, -c.y, -c.z);
+  return (PGEO[k] = { g, gc, c });
+}
+function pmesh(set, name, m, centered) {
+  const p = part(set, name), o = new THREE.Mesh(centered ? p.gc : p.g, m);
+  if (centered) o.position.copy(p.c); o.castShadow = true; return o;
+}
+const BOXG = new THREE.BoxGeometry(1, 1, 1);
+const pbox = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(BOXG, m); o.scale.set(w, h, d); o.position.set(x, y, z); o.castShadow = true; return o; };
+
 const sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
 
@@ -68,7 +90,7 @@ export class Lift {
     this.yaw = Math.atan2(ux, uz);
     this.camYaw = Math.atan2(-ux, -uz);              // cap de la caméra à pied dans le sens de la montée
     this.fwd = new THREE.Vector3(ux, 0, uz); this.r = T.gap / 2;   // sens du câble, rayon de la poulie
-    this.cons = []; this.exits = []; this.tags = [];
+    this.cons = []; this.exits = []; this.tags = []; this.spin = [];
     this.screen = new THREE.MeshStandardMaterial({ color: 0x0b0e13, emissive: 0x2f6fb8, emissiveIntensity: 0.2, roughness: 0.3 });
     this.own.push(this.screen);
     this.flat = hang || k === "surface";           // véhicules suspendus : toujours à la verticale
@@ -125,10 +147,11 @@ export class Lift {
     for (const top of tops) {
       const g0 = h(top.x, top.z), H = top.y - g0, g = new THREE.Group();
       g.position.set(top.x, g0, top.z); g.rotation.y = this.yaw;
-      const mast = cyl(k === "surface" ? 0.12 : 0.38, H, M.steel, 0, H / 2);
-      mast.userData.lift = this; this.pick.push(mast);
-      g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.35, 0.5, M.steel, 0, H - 0.2));
-      if (k !== "surface") for (const s of [-1, 1]) { const w = cyl(0.35, 0.5, M.dark, (s * T.gap) / 2, H + 0.25); w.rotation.z = Math.PI / 2; g.add(w); }
+      if (k === "surface") {
+        const mast = cyl(0.12, H, M.steel, 0, H / 2);
+        mast.userData.lift = this; this.pick.push(mast);
+        g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.35, 0.5, M.steel, 0, H - 0.2));
+      } else this.pylon(g, H);
       this.group.add(g);
     }
 
@@ -147,7 +170,9 @@ export class Lift {
       const hh = hang ? hl + 1.9 : k === "funi" ? 6 : k === "belt" ? 1.2 : 3.2;
       const g = new THREE.Group();
       g.position.set(p.x, gy, p.z); g.rotation.y = this.yaw;
-      if (hollow) {
+      const mdl = k === "chair" || k === "cabin" || k === "tram" ? (T.detach ? "deb" : "fixe") : null;
+      if (mdl) this.stationModel(g, mdl, end, hl);
+      else if (hollow) {
         for (const s of [-1, 1]) {
           const wall = box(0.4, hh + 2, d, M.white, s * (w / 2 - 0.2), (hh - 4) / 2);
           wall.userData.lift = this; this.pick.push(wall);
@@ -161,7 +186,7 @@ export class Lift {
         if (k !== "belt") g.add(box(w + 0.06, 1.4, d * 0.6, M.glass, 0, hh * 0.55 - 1));
       }
       if (loopy) {                                     // poulie de gare : le câble et les véhicules font demi-tour
-        const r = this.r, disc = cyl(r - 0.4, 0.2, M.dark, 0, hl - 0.1, 0); g.add(disc);
+        const r = this.r; if (!mdl) g.add(cyl(r - 0.4, 0.2, M.dark, 0, hl - 0.1, 0));
         const ring = (y, rad, m) => {
           const t = new THREE.Mesh(new THREE.TorusGeometry(r, rad, 6, 24, Math.PI), m);
           t.rotation.x = end * Math.PI / 2; t.position.y = y; this.own.push(t.geometry); g.add(t);
@@ -211,6 +236,36 @@ export class Lift {
     if (T.detach && (k === "chair" || k === "cabin")) this.buildHangar();
   }
 
+
+  /* ---- Pylône fourni : mât étiré à la hauteur voulue, balanciers et galets sous le câble ---- */
+  pylon(g, H) {
+    const T = this.T, dy = H - 8.77, topY = 8 + dy, sy = Math.max(0.3, (topY - 0.3) / 7.7);       // le câble repose sur les galets (y = 8,77)
+    const mast = pmesh("pilon", "Fut_Mat", PM.steel); mast.scale.y = sy; mast.position.y = 0.3 - 0.3 * sy;
+    mast.userData.lift = this; this.pick.push(mast);
+    const top = new THREE.Group(); top.position.y = dy; top.scale.x = T.gap / 2 / 1.55;           // largeur adaptée à l'écartement des câbles
+    top.add(pmesh("pilon", "Fut_Plateforme", PM.steel), pmesh("pilon", "Traverse_Superieure", PM.steel), pmesh("pilon", "Balancier_L_Montee", PM.dark), pmesh("pilon", "Balancier_R_Descente", PM.dark));
+    for (const n of PARTS.pilon.map((x) => x[0]).filter((n) => n.startsWith("Galet"))) { const o = pmesh("pilon", n, PM.rubber, true); top.add(o); this.spin.push({ o, a: "x", k: 1 / 0.22 }); }
+    g.add(mast, pmesh("pilon", "Pylone_Root_Socle", PM.dark), top);
+  }
+
+  /* ---- Gare fournie : quai, toit sur poteaux, poulie, pneus d'entraînement (gare débrayable) ---- */
+  stationModel(g, set, end, hl) {
+    const r = this.r, deb = set === "deb", R0 = deb ? 2.1 : 1.85, z0 = deb ? 4.2 : 1.5, sc = r / R0, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[this.T.model] || 1.2;
+    const n = new THREE.Group(); n.scale.set(sc, hl / 4.3, sc); n.position.z = -end * z0 * sc; n.rotation.y = end < 0 ? Math.PI : 0;
+    const P = R0 + (half + 0.9) / sc, Z = deb ? 6.7 : 4.2, own = (o) => { o.userData.lift = this; this.pick.push(o); return o; };
+    n.add(own(pmesh(set, deb ? "GareDebrayable_Quai" : "GareFixe_Quai", PM.concrete)));
+    n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.2, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.02, 0));        // toit au-dessus du câble
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, 5, 0.3, PM.steel, sx * P, 2.5, sz * (Z - 0.4))));
+    const pul = pmesh(set, deb ? "Poulie_Debrayable" : "Poulie_Principale", PM.steel, true); n.add(pul); this.spin.push({ o: pul, a: "y", k: 1 / r });
+    if (deb) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
+      const o = pmesh(set, nm, PM.rubber, true); o.position.x = (nm.includes("_L_") ? -1 : 1) * R0; n.add(o);     // pneus sous les pinces : leur vitesse = celle du véhicule en gare
+      this.spin.push({ o, a: "x", k: 0.16 / (0.24 * sc) });
+    } else {
+      for (const nm of ["Poulie_Renvoi_L", "Poulie_Renvoi_R"]) { const o = pmesh(set, nm, PM.steel, true); o.position.x = (nm.endsWith("L") ? -1 : 1) * R0; n.add(o); this.spin.push({ o, a: "y", k: 1 / (0.45 * sc) }); }
+      const cab = pmesh(set, "GareFixe_CabaneOperateur", PM.red); cab.position.x = -(P + 1.2) + 2.1; n.add(own(cab)); n.add(pmesh(set, "Tapis_Embarquement", PM.dark));
+    }
+    g.add(n);
+  }
 
   /* ---- Hangar : télésièges débrayables et cabines se rangent petit à petit (rail de garage), puis ressortent ---- */
   buildHangar() {
@@ -421,6 +476,7 @@ export class Lift {
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
     const sp = T.speed * this.v;
+    for (const s of this.spin) s.o.rotation[s.a] += sp * s.k * dt;                    // galets, poulies, pneus : v / r
     if (k === "tram" || k === "funi") {            // va-et-vient : deux véhicules qui se croisent
       if (this.dwell > 0) { if (target > 0) this.dwell -= dt; }
       else {
