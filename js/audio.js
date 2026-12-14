@@ -53,6 +53,7 @@ export class GameAudio {
       case "start": this.tone(120, 260, 0.9, "sawtooth", 0.1 * gain); this.tone(520, 520, 0.2, "triangle", 0.1 * gain, 0.05); break;
       case "stop": this.tone(260, 70, 1.1, "sawtooth", 0.09 * gain); break;
       case "alarm": this.tone(1000, 1000, 0.18, "square", 0.08 * gain); this.tone(1000, 1000, 0.18, "square", 0.08 * gain, 0.3); this.tone(1000, 1000, 0.18, "square", 0.08 * gain, 0.6); break;
+      case "crash": this.tone(70, 30, 0.7, "sine", 0.35 * gain); this.burst(500, 0.8, 0.3 * gain, 0.6, "lowpass"); this.tone(420, 160, 0.5, "sawtooth", 0.07 * gain, 0.05); this.burst(3000, 0.4, 0.1 * gain, 2, "highpass"); break;
       case "clack": this.burst(900, 0.05, 0.12 * gain, 3); break;
       case "ski": this.burst(2200, 0.25, 0.08 * gain, 0.5); break;
     }
