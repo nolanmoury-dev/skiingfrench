@@ -90,7 +90,7 @@ export class Lift {
     this.yaw = Math.atan2(ux, uz);
     this.camYaw = Math.atan2(-ux, -uz);              // cap de la caméra à pied dans le sens de la montée
     this.fwd = new THREE.Vector3(ux, 0, uz); this.r = T.gap / 2;   // sens du câble, rayon de la poulie
-    this.cons = []; this.exits = []; this.tags = []; this.spin = [];
+    this.cons = []; this.exits = []; this.tags = []; this.spin = []; this.cables = []; this.pyl = []; this.wind = 0; this.brk = null;
     this.screen = new THREE.MeshStandardMaterial({ color: 0x0b0e13, emissive: 0x2f6fb8, emissiveIntensity: 0.2, roughness: 0.3 });
     this.own.push(this.screen);
     this.flat = hang || k === "surface";           // véhicules suspendus : toujours à la verticale
@@ -126,15 +126,15 @@ export class Lift {
 
     /* câbles, rails, tapis */
     const shifted = (s) => line.map((p) => p.clone().addScaledVector(this.perp, s));
-    const tube = (pts, r, m = M.cable) => {
+    const tube = (pts, r, m = M.cable, keep = false) => {
       const o = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.min(400, pts.length * 2), r, 4), m);
-      o.castShadow = true; this.own.push(o.geometry); this.group.add(o);
+      o.castShadow = true; this.own.push(o.geometry); this.group.add(o); if (keep) this.cables.push({ mesh: o, pts, r, m });
     };
     if (k === "belt") { const r = ribbon(line, this.perp, 0.7, M.dark); this.own.push(r.geometry); this.group.add(r); }
     else if (k === "funi") for (const s of [-1, 1]) {
       const r = ribbon(shifted((s * T.gap) / 2), this.perp, 1.2, M.dark); this.own.push(r.geometry); this.group.add(r);
       for (const d of [-0.7, 0.7]) tube(shifted((s * T.gap) / 2 + d), 0.09, M.steel);
-    } else for (const s of [-1, 1]) tube(shifted((s * T.gap) / 2), k === "tram" ? 0.08 : 0.045);
+    } else for (const s of [-1, 1]) tube(shifted((s * T.gap) / 2), k === "tram" ? 0.08 : 0.045, M.cable, true);
 
     /* rails de gare (débrayables) : la pince lâche le câble et roule sur le rail */
     if (T.detach) for (const [s0, s1] of [[0, 34], [this.L - 34, this.L]]) for (const side of [-1, 1]) {
@@ -152,6 +152,7 @@ export class Lift {
         mast.userData.lift = this; this.pick.push(mast);
         g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.35, 0.5, M.steel, 0, H - 0.2));
       } else this.pylon(g, H);
+      g.rotation.order = "YXZ"; this.pyl.push(g);
       this.group.add(g);
     }
 
@@ -473,6 +474,7 @@ export class Lift {
   }
 
   update(dt, time) {
+    if (this.brk) this.brkStep(dt);
     const { T, L } = this, k = T.kind, target = this.running && !this.emergency ? this.speedPct / 100 : 0;
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
@@ -488,6 +490,7 @@ export class Lift {
       this.p = Math.max(0, Math.min(L, this.p));
       this.put(this.veh[0].g, this.p, 1, this.dirSign);
       this.put(this.veh[1].g, L - this.p, -1, -this.dirSign);
+      for (const o of this.veh) this.sway(o, time, 40);
       for (const o of this.veh) this.anim(o, this.dwell > 0 ? 1 : 0, 0, dt);   // portes ouvertes à quai
     } else {                                       // boucle continue
       const loop = this.loopLen;
@@ -495,9 +498,11 @@ export class Lift {
         if (o.st && o.st !== "line") { this.hallStep(o, dt); continue; }   // véhicule en route vers / dans le hangar
         const d = k === "belt" ? 99 : this.apexDist(o.u);
         const f = T.detach ? 0.16 + 0.84 * sm(d / 30) : 1;                // débrayable : ralentit en gare
+        if (o.fall) { this.fallStep(o, dt); continue; }
         const u0 = o.u;
         o.u = (o.u + sp * f * dt) % loop;
         if (k === "belt") this.put(o.g, o.u, 0, 1); else this.place(o.g, o.u);
+        this.sway(o, time, d);
         if (k === "chair" || k === "cabin") {
           const near = 1 - sm(d / 26), det = T.detach ? near : 0;          // 1 = pince lâchée, véhicule posé sur le rail
           if (det) o.g.position.y -= 0.6 * det;
@@ -522,6 +527,68 @@ export class Lift {
     this.markers.forEach((m, i) => { m.visible = this.selected; m.position.y = m.userData.y + Math.sin(time * 3 + i) * 0.6; });
   }
 
+  /* le vent fait tanguer les sièges et cabines (balancement autour du câble) */
+  sway(o, time, d) {
+    const w = this.wind; if (!this.flat || w < 0.1 || this.T.kind === "surface") return;
+    const amp = (w - 0.05) * 0.42 * Math.min(1, d / 40) * (1 + 0.45 * Math.sin(time * 0.6 + 1.3)), ph = (o.u || 0) * 0.06;
+    o.g.rotateZ(amp * (Math.sin(time * 1.6 + ph) + 0.35 * Math.sin(time * 3.1 + ph * 2)));
+    o.g.rotateX(amp * 0.45 * Math.sin(time * 1.2 + ph * 1.7));
+  }
+  /* ---- rupture : pylône qui tombe, câbles qui lâchent, véhicules de la travée qui chutent ---- */
+  breakAnim() {
+    if (this.brk || !this.cables.length) return;
+    const n = this.line.length; let jb = Math.floor(n / 2), pg = null;
+    if (this.pyl.length) {
+      pg = this.pyl[Math.floor(this.pyl.length / 2)]; let bd = 1e9;
+      for (let i = 1; i < n - 1; i++) { const d = Math.hypot(this.line[i].x - pg.position.x, this.line[i].z - pg.position.z); if (d < bd) { bd = d; jb = i; } }
+    }
+    const W = 14, cab = this.cables.map((c) => ({ c, pts: c.pts.map((p) => p.clone()), vy: c.pts.map(() => 0), mesh: null }));
+    for (const b of cab) { b.c.mesh.visible = false; b.mesh = new THREE.Mesh(b.c.mesh.geometry, b.c.m); b.mesh.castShadow = true; this.group.add(b.mesh); }
+    const sb = this.cum[jb], span = (this.L / n) * W;
+    this.brk = { t: 0, pg, jb, W, dir: Math.random() < 0.5 ? -1 : 1, rot: 0, w: 0, cab, settled: false, hit: false, snap: false };
+    for (const o of this.veh) {
+      if (o.st && o.st !== "line") continue; const arc = Math.PI * this.r; let s = null;
+      if (this.T.kind === "tram" || this.T.kind === "funi") s = null;
+      else if (o.u < this.L) s = o.u; else if (o.u > this.L + arc && o.u < 2 * this.L + arc) s = 2 * this.L + arc - o.u;
+      if (s !== null && Math.abs(s - sb) < span) o.fall = { vy: 0, t: Math.abs(s - sb) * 0.03, tilt: (Math.random() - 0.5) * 2.4, y0: null };
+    }
+    this.sfx?.("alarm", 0.8);
+  }
+  fixBreak() {
+    const b = this.brk; if (!b) return;
+    if (b.pg) b.pg.rotation.z = 0;
+    for (const c of b.cab) { this.group.remove(c.mesh); if (c.mesh.geometry !== c.c.mesh.geometry) c.mesh.geometry.dispose(); c.c.mesh.visible = true; }
+    for (const o of this.veh) delete o.fall;
+    this.brk = null;
+  }
+  fallStep(o, dt) {
+    const f = o.fall; if (f.t > 0) { f.t -= dt; return; }
+    const g = o.g, gy = this.h(g.position.x, g.position.z) + 1.0;
+    if (g.position.y > gy) { f.vy -= 9.8 * 1.3 * dt; g.position.y = Math.max(gy, g.position.y + f.vy * dt); g.rotateZ(f.tilt * dt * 1.4); g.rotateX(0.4 * dt); if (g.position.y <= gy && !f.hit) { f.hit = true; this.sfx?.("thud", 0.5); } }
+  }
+  brkStep(dt) {
+    const b = this.brk; b.t += dt;
+    if (!b.snap && b.t > 0.15) { b.snap = true; this.sfx?.("clack", 1.5); }
+    if (b.pg && !b.landed) {                                  // le pylône bascule de plus en plus vite puis rebondit
+      const th = Math.abs(b.rot);
+      b.w += (2.2 * (0.12 + Math.sin(Math.min(th, 1.5)))) * dt * (b.t > 0.4 ? 1 : 0);
+      b.rot += b.dir * b.w * dt;
+      if (Math.abs(b.rot) >= 1.5) { b.rot = b.dir * 1.5; if (!b.hit) { b.hit = true; this.sfx?.("crash", 1); } if (b.w > 0.6) b.w *= -0.22; else b.landed = true; }
+      b.pg.rotation.z = b.rot;
+    }
+    if (b.settled) return;
+    let moving = false;
+    for (const c of b.cab) {
+      const P = c.pts;
+      for (let j = Math.max(1, b.jb - b.W); j <= Math.min(P.length - 2, b.jb + b.W); j++) {
+        if (b.t < Math.abs(j - b.jb) * 0.045 + 0.2) { moving = true; continue; }
+        const gy = this.h(P[j].x, P[j].z) + 0.25; if (P[j].y <= gy + 0.01) continue;
+        c.vy[j] -= 9.8 * 1.2 * dt; P[j].y = Math.max(gy, P[j].y + c.vy[j] * dt); moving = true;
+      }
+      c.mesh.geometry.dispose(); c.mesh.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), Math.min(400, P.length * 2), c.c.r, 4);
+    }
+    if (!moving && b.t > 1) b.settled = true;
+  }
   toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0 }; }
-  dispose() { this.own.forEach((g) => g.dispose()); }
+  dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
