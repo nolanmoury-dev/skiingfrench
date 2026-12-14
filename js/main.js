@@ -8,6 +8,7 @@ import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
 import { GameAudio } from "./audio.js";
 import { Weather, KINDS } from "./weather.js";
 import { Race, defCfg } from "./race.js";
+import { MiniGame } from "./minigame.js";
 import { Tuto } from "./tuto.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
@@ -1633,6 +1634,8 @@ function refreshOuv() {
 var race = null;
 (() => {
   race = new Race(scene, height);
+  const mini = new MiniGame();
+  race.onJoin = () => { race.hold = true; closeAll(); mini.play().then((res) => { race.hold = false; if (res) race.addPlayer(res); }); };
   race.getPistes = () => pistes; race.onSpend = (c, v, w) => spend(c, v, w); race.onEarn = (c, v) => earn(c, v); race.onToast = toast; race.onSfx = (n, g) => audio.sfx(n, g);
   const gv = document.querySelector('.t-view[data-view="gestion"]');
   if (gv) race.buildUI(gv, (p) => { closeAll(); if (mode === "orbit") { const q = p.path[p.path.length >> 1]; controls.target.set(q.x, q.y, q.z); camera.position.set(q.x + 90, q.y + 80, q.z + 90); } });
