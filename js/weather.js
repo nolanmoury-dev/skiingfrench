@@ -40,7 +40,7 @@ export class Weather {
     this.set(k, now + 150 + Math.random() * 300); this.manual = false;
   }
   update(dt, cam, now, summer) {
-    if (this.kind in KINDS && ((summer && (this.kind === "neige" || this.kind === "tempete")) || (!summer && (this.kind === "pluie" || this.kind === "orage")))) this.pick(summer, now);
+    if (!this.free && this.kind in KINDS && ((summer && (this.kind === "neige" || this.kind === "tempete")) || (!summer && (this.kind === "pluie" || this.kind === "orage")))) this.pick(summer, now);
     if (now >= this.until) this.pick(summer, now);
     const d = this.def, c = this.cur, k = Math.min(1, dt * 0.35);
     c.near = lerp(c.near, d.fog[0], k); c.far = lerp(c.far, d.fog[1], k); c.dark = lerp(c.dark, d.dark, k); c.fall = lerp(c.fall, d.fall, k); c.wind = lerp(c.wind, d.wind, k);
