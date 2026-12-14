@@ -202,7 +202,7 @@ export class Fleet {
   }
   /* --- ordres --- */
   job(x, z, o = {}) { if (!this.buildings.some((b) => b.type === "entrepot")) return false; this.jobs.push({ x, z, id: Math.random(), until: o.until, name: o.name }); return true; }
-  reset() { this.jobs = []; this.groomQ = []; this.alerts = []; for (const s of [...this.sites]) this.endSite(s); for (const b of this.buildings) for (const v of b.veh) { v.job = null; v.piste = null; } }
+  reset() { if (this.heli) { this.heli.state = "idle"; this.heli.g.visible = false; this.heli.v = null; this.heli.cd = 20; } this.jobs = []; this.groomQ = []; this.alerts = []; for (const s of [...this.sites]) this.endSite(s); for (const b of this.buildings) for (const v of b.veh) { v.job = null; v.piste = null; } }
   groom(p) {
     if (this.summer) return "Pas de neige en été : les dameuses restent au garage.";
     if (!this.buildings.some((b) => b.type === "garage")) return "Construis d'abord un garage de dameuses (application Équipements).";
@@ -229,6 +229,59 @@ export class Fleet {
   }
   endSite(s) { this.group.remove(s.g); this.sites = this.sites.filter((q) => q !== s); }
 
+  /* ---------- hélicoptère de secours (basé au poste de secours) ---------- */
+  makeHeli() {
+    const g = new THREE.Group(), red = mat(0xd8323b, 0.5, 0.2), wh = mat(0xf2f4f8, 0.5);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), red); body.scale.set(1, 0.95, 1.55); body.position.y = 1.7; body.castShadow = true; g.add(body);
+    const cock = new THREE.Mesh(new THREE.SphereGeometry(1.2, 14, 10, 0, PI * 2, 0, PI / 2), glass()); cock.scale.set(1, 0.9, 1.1); cock.position.set(0, 1.9, 1.6); g.add(cock);
+    box(g, 0.55, 0.55, 5.2, 0, 0, 2.1, -4.3, red); box(g, 0.14, 1.3, 0.9, 0, 0, 2.7, -6.7, wh); box(g, 1.6, 0.08, 0.7, 0, 0, 2.1, -6.6, wh);
+    const mast = cyl(g, 0.12, 0.7, 0x23272e, 0, 3.55, 0, "y"); const rot = new THREE.Group(); rot.position.y = 3.95; g.add(rot);
+    for (let i = 0; i < 2; i++) { const bl = box(rot, 9.4, 0.06, 0.38, 0x23272e, 0, 0, 0); bl.rotation.y = i * PI / 2; }
+    const tr = new THREE.Group(); tr.position.set(0.2, 2.7, -6.7); g.add(tr); box(tr, 0.05, 1.5, 0.15, 0x23272e, 0, 0, 0);
+    for (const s of [-1, 1]) { box(g, 0.1, 0.1, 3.8, 0, s * 1.15, 0.35, 0.2, mat(0x23272e)); for (const z of [-0.9, 1.2]) box(g, 0.08, 0.9, 0.08, 0, s * 1.1, 0.8, z, mat(0x23272e)); }
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), glow(0xff3030, 1.5)); lamp.position.set(0, 3.4, -3.2); g.add(lamp);
+    const sg = label("SECOURS", 2.2, 0.45, "#d8323b", "#fff"); sg.position.set(1.62, 1.8, 0.4); sg.rotation.y = PI / 2; g.add(sg);
+    g.visible = false; this.group.add(g); return { g, rot, tr, lamp, state: "idle", x: 0, y: 0, z: 0, hd: 0, cd: 20, t: 0, v: null, bank: 0, away: 0 };
+  }
+  heliStep(dt) {
+    const post = this.buildings.find((b) => b.type === "poste"), H = this.heli ||= post ? this.makeHeli() : null;
+    if (!H) return;
+    const gy = (x, z) => this.h(x, z);
+    if (H.state !== "idle") { H.rot.rotation.y += 38 * dt; H.tr.rotation.x += 48 * dt; H.lamp.material.emissiveIntensity = Math.sin(this.t * 9) > 0 ? 2 : 0.1; }
+    if (!post && H.state === "idle") return;
+    const unattended = this.alerts.filter((s) => !s.taken && s.st === "down");
+    const flyTo = (tx, ty, tz, sp, arrive) => {
+      const dx = tx - H.x, dz = tz - H.z, dy = ty - H.y, d = Math.hypot(dx, dz);
+      if (d > 0.5) { const want = Math.atan2(dx, dz); H.hd += clamp(wrap(want - H.hd), -1.4 * dt, 1.4 * dt); }
+      const k = Math.min(1, d / arrive), s = sp * Math.max(0.12, k); const st = Math.min(d, s * dt);
+      if (d > 0.01) { H.x += (dx / d) * st; H.z += (dz / d) * st; }
+      H.y += clamp(dy, -9 * dt, 9 * dt); H.bank += ((d > 8 ? 0.14 : 0) - H.bank) * Math.min(1, dt * 2);
+      return d < 2 && Math.abs(dy) < 1.2;
+    };
+    const lost = H.v && !this.getSkiers().list.includes(H.v);
+    switch (H.state) {
+      case "idle": {
+        H.cd -= dt; if (H.cd > 0 || this.windy) break;
+        const a = unattended.find((s) => s.serious) || (unattended.length >= 2 ? unattended[0] : null) || unattended.find((s) => Math.hypot(s.x - post.x, s.z - post.z) > 220);
+        if (!a) break;
+        a.taken = true; H.v = a; H.state = "in"; H.t = 0; const ang = Math.random() * 6.28;
+        H.x = a.x + Math.sin(ang) * 520; H.z = a.z + Math.cos(ang) * 520; H.away = ang; H.y = gy(H.x, H.z) + 70; H.hd = Math.atan2(a.x - H.x, a.z - H.z); H.g.visible = true; break; }
+      case "in": { const s = H.v; if (lost) { H.state = "leave"; break; }
+        if (flyTo(s.x, gy(s.x, s.z) + 13, s.z, 48, 40)) { H.state = "hover"; H.t = 0; } break; }
+      case "hover": { const s = H.v; if (lost) { H.state = "leave"; break; } H.t += dt;
+        flyTo(s.x, gy(s.x, s.z) + 13, s.z, 10, 6);
+        if (H.t > 1.5) s.helped = true;
+        if (H.t > 2.5) { s.st = "carried"; s.m.visible = true; const k = sm(2.5, 6.5, H.t); s.y = lerp(gy(s.x, s.z) + 0.2, H.y - 2.2, k); s.x = lerp(s.x, H.x, k); s.z = lerp(s.z, H.z, k); }
+        if (H.t > 6.5) { s.m.visible = false; H.state = "back"; H.t = 0; } break; }
+      case "back": { const [px, pz] = this.local(post, 17, 2); if (flyTo(px, gy(px, pz) + 16, pz, 50, 40)) { H.state = "land"; H.t = 0; } break; }
+      case "land": { const [px, pz] = this.local(post, 17, 2); H.t += dt; flyTo(px, gy(px, pz) + 0.15, pz, 8, 4); if (H.y <= gy(px, pz) + 0.4 && H.t > 1) { H.state = "unload"; H.t = 0; } break; }
+      case "unload": { H.t += dt; if (H.t > 3) { const s = H.v; if (s) { const sk = this.getSkiers(); sk.stats.rescued++; sk.removeSkier(s); this.alerts = this.alerts.filter((q) => q !== s); this.onHeli?.(s); H.v = null; } H.state = "leave"; } break; }
+      case "leave": { H.t += dt; const tx = H.x + Math.sin(H.away) * 400, tz = H.z + Math.cos(H.away) * 400; flyTo(tx, gy(H.x, H.z) + 70, tz, 55, 20);
+        if (Math.hypot(H.x - post.x, H.z - post.z) > 480) { H.state = "idle"; H.g.visible = false; H.cd = 45; H.v = null; } break; }
+    }
+    if (H.state !== "idle") { H.g.position.set(H.x, H.y, H.z); H.g.rotation.set(H.bank * 0.4 * (H.state === "land" || H.state === "hover" ? 0 : 1), H.hd, H.bank * 0.5, "YXZ"); }
+  }
+
   /* ---------- boucle ---------- */
   update(dt) {
     this.t += dt; const night = this.night;
@@ -248,6 +301,7 @@ export class Fleet {
     if (!this.buildings.some((b) => b.type === "entrepot" && b.veh.some((v) => v.state === "park")) || this.jobs.length) {} else this.patrolT -= dt;
     for (const b of this.buildings) for (const v of b.veh) this.step(b, v, dt, night);
     for (const b of this.buildings) { const l = b.e.o.userData.light; if (l) l.intensity = 0.0 + 22 * night; for (const st of b.staff) this.staffStep(b, st, dt); }
+    this.heliStep(dt);
     for (const s of this.sites) { s.t += dt; s.lamp.material.emissiveIntensity = 0.3 + 0.9 * (Math.sin(s.t * 7) > 0 ? 1 : 0); }
     // particules
     const P = this.puffs, a = P.pts.geometry.attributes.position.array;
