@@ -206,7 +206,7 @@ export class Skiers {
   inPiste(p) { return this.list.filter((s) => s.piste === p).length; }
 
   /* ---- Choix de la clientèle : un niveau vient s'il existe une piste de ce niveau desservie par une remontée en marche ---- */
-  served(p, lifts) { if (this.dark && !p.lit) return false; return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
+  served(p, lifts) { if (p.closed || (this.dark && !p.lit)) return false; return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
   attraction(lifts, pistes) {
     const a = [0, 0, 0, 0];
     for (const p of pistes) if (this.served(p, lifts)) a[p.lv] = 1;
@@ -241,7 +241,7 @@ export class Skiers {
   pistesFor(s, pistes, near) {                               // pistes accessibles à ce niveau, départ proche de near
     const out = [];
     for (const p of pistes) {
-      if (this.dark && !p.lit) continue;                          // la nuit : seulement les pistes éclairées
+      if (p.closed || (this.dark && !p.lit)) continue;            // piste fermée, ou la nuit : seulement les pistes éclairées
       const w = (p.lv === s.skill ? 3 : p.lv === s.skill - 1 ? 1 : p.lv < s.skill ? 0.2 : 0) * (1 + 0.6 * (p.groom || 0) * (p.gprog || 0));
       if (!w || (near && Math.hypot(p.start.x - near.x, p.start.z - near.z) > 110)) continue;
       out.push([p, w]);
