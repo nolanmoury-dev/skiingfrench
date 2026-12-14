@@ -120,6 +120,14 @@ export class Lift {
       }
       line.push(new THREE.Vector3(B.x, ys[n], B.z));
     }
+    if (hang) {                                     // le câble arrive de niveau dans la gare : il passe SOUS le toit, puis remonte vers le premier pylône
+      const sc = this.r / (T.detach ? 2.1 : 1.85), ext = (T.detach ? 4.2 + 6.7 : 1.5 + 4.2) * sc + 2, y0 = line[0].y, y1 = line[line.length - 1].y;
+      for (const p of line) {
+        const dA = Math.hypot(p.x - A.x, p.z - A.z), dB = Math.hypot(p.x - B.x, p.z - B.z);
+        if (dA < ext + 24) p.y = y0 + (p.y - y0) * sm((dA - ext) / 24);
+        if (dB < ext + 24) p.y = y1 + (p.y - y1) * sm((dB - ext) / 24);
+      }
+    }
     this.line = line; this.cum = [0];
     for (let i = 1; i < line.length; i++) this.cum.push(this.cum[i - 1] + line[i].distanceTo(line[i - 1]));
     this.L = this.cum[this.cum.length - 1];
@@ -447,6 +455,7 @@ export class Lift {
 
   get status() {
     if (this.building) return "En construction";
+    if (this.repairing) return "Réparation en cours (camions sur place)";
     if (this.fault) return "Panne : " + this.fault;
     if (this.emergency) return this.v > 0.01 ? "Arrêt d'urgence (freinage)" : "Arrêt d'urgence";
     if (this.running) return this.v < 0.98 * (this.speedPct / 100) ? "Démarrage" : "En service";
@@ -573,7 +582,7 @@ export class Lift {
       const th = Math.abs(b.rot);
       b.w += (2.2 * (0.12 + Math.sin(Math.min(th, 1.5)))) * dt * (b.t > 0.4 ? 1 : 0);
       b.rot += b.dir * b.w * dt;
-      if (Math.abs(b.rot) >= 1.5) { b.rot = b.dir * 1.5; if (!b.hit) { b.hit = true; this.sfx?.("crash", 1); } if (b.w > 0.6) b.w *= -0.22; else b.landed = true; }
+      if (Math.abs(b.rot) >= 1.5) { b.rot = b.dir * 1.5; if (!b.hit) { b.hit = true; this.sfx?.("crash", 1); const sg = Math.sign(b.rot), cy = Math.cos(this.yaw), sy = Math.sin(this.yaw); this.onCrash?.(b.pg.position.x, b.pg.position.z, -sg * cy, sg * sy); } if (b.w > 0.6) b.w *= -0.22; else b.landed = true; }
       b.pg.rotation.z = b.rot;
     }
     if (b.settled) return;
