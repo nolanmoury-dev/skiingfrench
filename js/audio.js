@@ -58,6 +58,54 @@ export class GameAudio {
       case "ski": this.burst(2200, 0.25, 0.08 * gain, 0.5); break;
     }
   }
+  /* --- musique d'action de l'intro (26 s) : tout est programmé à l'avance sur l'horloge audio --- */
+  introMusic(offset = 0, dur = 26) {
+    this.init(); const c = this.ctx; if (!c || !this.on) return; this.stopIntro();
+    const bus = (this.introBus = c.createGain()); bus.gain.value = 0.95; bus.connect(this.master);
+    const T0 = c.currentTime + 0.05 - offset, B = 0.4, now = c.currentTime, X = (t) => Math.max(now, T0 + t);
+    const osc = (type, f, t, d, v, lp) => {
+      if (t + d < now) return; const o = c.createOscillator(), g = c.createGain(); let out = g; o.type = type; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, X(t)); g.gain.exponentialRampToValueAtTime(v, X(t + 0.012)); g.gain.exponentialRampToValueAtTime(0.0001, X(t + d));
+      if (lp) { const fl = c.createBiquadFilter(); fl.type = "lowpass"; fl.frequency.value = lp; o.connect(fl); fl.connect(g); } else o.connect(g);
+      out.connect(bus); o.start(X(t)); o.stop(X(t) + d + 0.05);
+    };
+    const noise = (t, d, v, f, type = "highpass", f1 = f) => {
+      if (t + d < now) return; const s = c.createBufferSource(); s.buffer = this.noiseBuf; const fl = c.createBiquadFilter(), g = c.createGain(); fl.type = type;
+      fl.frequency.setValueAtTime(f, X(t)); fl.frequency.exponentialRampToValueAtTime(f1, X(t + d));
+      g.gain.setValueAtTime(0.0001, X(t)); g.gain.exponentialRampToValueAtTime(v, X(t) + Math.min(0.02, d / 2)); g.gain.exponentialRampToValueAtTime(0.0001, X(t + d));
+      s.connect(fl); fl.connect(g); g.connect(bus); s.start(X(t), Math.random()); s.stop(X(t) + d + 0.05);
+    };
+    const kick = (t) => { if (t + 0.3 < now) return; const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(160, X(t)); o.frequency.exponentialRampToValueAtTime(42, X(t + 0.22));
+      g.gain.setValueAtTime(1, X(t)); g.gain.exponentialRampToValueAtTime(0.0001, X(t + 0.3)); o.connect(g); g.connect(bus); o.start(X(t)); o.stop(X(t + 0.35)); };
+    const snare = (t) => { noise(t, 0.2, 0.5, 1900, "bandpass"); osc("triangle", 210, t, 0.12, 0.35); };
+    const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    // 1. montée : souffle qui grimpe + battements de cœur, puis choc à 1,6 s (arrivée du titre)
+    noise(0, 1.6, 0.5, 300, "bandpass", 9000); kick(0.0); kick(0.4); kick(0.8); kick(1.0); kick(1.2); kick(1.4);
+    noise(1.6, 2.2, 0.7, 6000, "highpass", 2500); osc("sine", 55, 1.6, 1.6, 0.9); osc("sawtooth", 110, 1.6, 1.2, 0.3, 500);
+    // 2. morceau : la m (La mineur) — La, Fa, Do, Sol, un accord par mesure de 4 temps
+    const roots = [45, 41, 48, 43], chords = [[0, 3, 7], [0, 4, 7], [0, 4, 7], [0, 4, 7]];
+    const bars = Math.floor((dur - 1.6) / (4 * B));
+    for (let b = 0; b < bars; b++) {
+      const t0 = 1.6 + b * 4 * B, r = roots[b % 4], ch = chords[b % 4], intense = b >= 2;
+      for (let s = 0; s < 8; s++) osc("sawtooth", hz(r + (s % 4 === 3 ? 12 : 0)), t0 + s * B / 2, B / 2 * 0.9, 0.28, 520 + (s % 2) * 260);   // basse en croches
+      for (let q = 0; q < 4; q++) { kick(t0 + q * B); noise(t0 + q * B + B / 2, 0.05, 0.16, 7500); }
+      snare(t0 + B); snare(t0 + 3 * B);
+      if (b >= 1) for (let s = 0; s < 16; s++) { if (s % 2) noise(t0 + s * B / 4, 0.03, 0.09, 8500); }
+      if (intense) {                                                           // arpèges de synthé et accords puissants
+        for (let s = 0; s < 16; s++) osc("square", hz(r + 24 + ch[s % 3] + (s % 8 > 4 ? 12 : 0)), t0 + s * B / 4, B / 4 * 0.8, 0.07, 3200);
+        for (const iv of [0, 7, 12]) { osc("sawtooth", hz(r + 12 + iv), t0, B * 1.8, 0.1, 1800); osc("sawtooth", hz(r + 12 + iv) * 1.007, t0, B * 1.8, 0.1, 1800); }
+      }
+      if (b >= 4 && b % 2 === 0) osc("sawtooth", hz(r + 36), t0 + 2 * B, B * 1.5, 0.06, 2600);   // mélodie aiguë
+    }
+    // 3. fin : montée de cymbale puis coup final, fondu de sortie
+    noise(dur - 2.0, 1.9, 0.5, 2000, "highpass", 9000); kick(dur - 0.6); osc("sine", 50, dur - 0.6, 1.0, 0.9); noise(dur - 0.6, 1.0, 0.6, 5000, "highpass", 3000);
+    bus.gain.setValueAtTime(0.95, T0 + dur - 0.3); bus.gain.linearRampToValueAtTime(0, T0 + dur + 1.2);
+    this._introT = setTimeout(() => this.stopIntro(), (dur - offset + 1.6) * 1000);
+  }
+  stopIntro() {
+    clearTimeout(this._introT); const b = this.introBus; if (!b) return; this.introBus = null;
+    const c = this.ctx; b.gain.cancelScheduledValues(c.currentTime); b.gain.setTargetAtTime(0, c.currentTime, 0.12); setTimeout(() => b.disconnect(), 800);
+  }
   /* --- ambiance : appelée à chaque image --- */
   update(dt, s) {
     const c = this.ctx; if (!c || !this.on) return; const T = c.currentTime;
