@@ -626,7 +626,7 @@ $("fin-price").oninput = (e) => { bank.price = +e.target.value; skiers.price = b
 function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0) {
   counters[key] = (counters[key] || 0) + 1;
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
-  l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
+  l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
   if (bd > 0) startWork(l, bd);
   markPlan(); return l;
 }
@@ -751,7 +751,7 @@ setInterval(refreshUI, 250);
 $("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
-$("lp-reset").onclick = () => { const l = selected; if (!l) return; if (l.fault) { if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return; l.fault = null; l.windBroke = false; l.wear = Math.min(l.wear || 0, 300); } l.emergency = false; l.running = false; };
+$("lp-reset").onclick = () => { const l = selected; if (!l) return; if (l.fault) { if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); } l.emergency = false; l.running = false; };
 $("lp-rev").onclick = () => { const l = selected; if (!l) return; if (l.running && !l.emergency) return toast("Arrête la remontée avant la révision."); if (!spend("Réparations", revCost(l), "Révision " + l.name)) return; l.wear = 0; toast("Révision terminée : usure remise à zéro."); refreshUI(); };
 $("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
 const hallMode = (m) => { const l = selected; if (!l?.hall) return; if (l.mode === "off" && !(l.running && !l.emergency)) toast("Démarre la remontée : le câble tourne et les véhicules rentrent (ou sortent) un par un."); l.setMode(m); refreshUI(); };
@@ -1103,7 +1103,7 @@ function windRisk(gm) {
 }
 function windBreak(l) {
   l.emergency = true; l.running = false; l.fault = "rupture sous l'effet du vent"; l.windBroke = true;
-  const n = skiers.injureRiders(l); earn("Amendes", -(5000 + 1500 * n));
+  l.breakAnim?.(); const n = skiers.injureRiders(l); earn("Amendes", -(5000 + 1500 * n));
   toast(`💥 ${l.name} s'est rompue à cause du vent !` + (n ? ` ${n} blessé${n > 1 ? "s" : ""}.` : "") + " Il faudra la réparer."); audio.sfx("alarm");
 }
 const PANNES = ["défaut du variateur", "capteur de tension du câble", "usure du frein de service", "surchauffe du moteur", "défaut de la sécurité de gare", "capteur de pince"];
@@ -1314,7 +1314,7 @@ renderer.setAnimationLoop(() => {
   if (playing) {
     wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
     if (Math.abs(wx.dark - wxApplied) > 0.01) { wxApplied = wx.dark; applyLight(); }
-    skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
+    for (const l of lifts) l.wind = wx.windK; skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
   }
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
   {                                                    // la vitesse du temps accélère tout : remontées, hangars, skieurs, véhicules
@@ -1435,7 +1435,7 @@ $("bo-hour").onclick = () => { advance(60); toast("+1 heure : " + hhmm(gameMin))
 $("bo-day").onclick = () => { advance(1440 - gameMin + 8 * 60); toast(`Jour suivant : ${hhmm(gameMin)}.`); };
 $("bo-start").onclick = () => toast(lifts.length ? `${startAll()} remontée(s) démarrée(s).` : "Aucune remontée construite.");
 $("bo-stop").onclick = () => { stopAll(); toast("Toutes les remontées sont à l'arrêt."); };
-$("bo-fix").onclick = () => { for (const l of lifts) { l.fault = null; l.emergency = false; l.wear = 0; l.windBroke = false; } refreshUI(); toast("Toutes les remontées sont réparées."); };
+$("bo-fix").onclick = () => { for (const l of lifts) { l.fault = null; l.emergency = false; l.wear = 0; l.windBroke = false; l.fixBreak?.(); } refreshUI(); toast("Toutes les remontées sont réparées."); };
 
 /* ---------- Intro cinématique : survol de la station au lancement ---------- */
 function startDemo() {
@@ -1477,3 +1477,4 @@ function endIntro(quick) {
 for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { if (intro && intro.t > 0.4) endIntro(); }, true);
 $("btn-intro").onclick = () => { startDemo(); startIntro(); };
 startDemo(); startIntro();
+
