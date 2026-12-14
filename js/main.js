@@ -7,7 +7,7 @@ import { Effects } from "./effects.js";
 import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
 import { GameAudio } from "./audio.js";
 import { Weather, KINDS } from "./weather.js";
-import { Race, defCfg } from "./race.js";
+import { Race, defCfg, buildCourseVisuals, BIATHLON_COST, GRADIN_COST, MAX_GRADINS } from "./race.js";
 import { MiniGame } from "./minigame.js";
 import { Tuto } from "./tuto.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
@@ -529,7 +529,7 @@ function addPiste(lv, pts) {
   scene.add(p.group); pistes.push(p); clearTrees(); updateEquip(); markPlan(); return p;
 }
 function pistePulse() { for (const p of pistes) if (p.cnt) p.cnt.textContent = skiers.inPiste(p); }
-function removePiste(p) { markPlan(); height.unlevel(p.pad); scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
+function removePiste(p) { (courses || []).filter((c) => c.piste === p).forEach((c) => removeCourse(c, false)); markPlan(); height.unlevel(p.pad); scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
 function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.dispose(); }); pistes = []; pcount.fill(0); }
 let nextPiste = 1;
 function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
@@ -669,6 +669,7 @@ function startWork(l, minutes) {
 }
 function liftProgress(l) { return l.building ? Math.max(0, Math.min(1, 1 - (l.buildEnd - nowMin()) / l.buildTotal)) : 1; }
 function workTick() {
+  for (const c of courses || []) if (!c.built && nowMin() >= c.buildEnd) { c.built = true; c.group.visible = true; toast(`✅ Biathlon terminé sur ${c.piste.name} : gradins et pas de tir prêts.`); refreshCourses(); race?.refreshUI?.(); }
   for (const l of lifts) if (l.repairing && nowMin() >= l.repairEnd) { repairDone(l); toast(`✅ ${l.name} est réparée : tu peux la redémarrer.`); lastSig = ""; refreshUI(); }
   for (const l of lifts) if (l.building && nowMin() >= l.buildEnd) { l.building = false; l.group.visible = true; toast(`🏗 ${l.name} est terminée : tu peux la démarrer.`); lastSig = ""; refreshUI(); }
 }
@@ -711,6 +712,7 @@ canvas.addEventListener("pointerup", (e) => {
   if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   if (!playing || mode === "fps" || overlayOpen()) return;
   if (bull) { if (ebuild || pbuild || build) setBull(false); else { dozer(e); return; } }
+  if (cbuild) { if (ebuild || pbuild || build) endCourse(); else { pickCourse(e); return; } }
   if (ebuild) {
     const h = pick(e, [terrain])[0]; if (!h) return;
     const sn = snapEq(ebuild.type, h.point.x, h.point.z); if (!sn.ok) { toast(EQ[ebuild.type].snap === "cw" ? "Pose le passage piéton sur la route." : "Pose-le au bord d'une route."); return; }
@@ -834,7 +836,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pi: pistes.indexOf(c.piste), g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -981,7 +983,7 @@ function startGame(data, kind) {
   worldSeed = data?.seed ?? newSeed();
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
-  buildWorld(worldSeed); clearLifts(); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
+  buildWorld(worldSeed); clearLifts(); (courses || []).slice().forEach((c) => removeCourse(c, false)); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
@@ -989,6 +991,7 @@ function startGame(data, kind) {
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; }
   for (const [t, x, z, y, on, pp] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null);
   refreshPistes(); refreshUI();
+  for (const j of data?.courses || []) addCourse(pistes[j.pi], j.g, j.left || 0);
   if (race) { race.reset(); race.cfg = { ...defCfg(), ...(data?.race || {}) }; race.refreshUI(); }
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
@@ -1578,15 +1581,16 @@ var bull = false, bullBtn = null;
 function setBull(on) {
   bull = on; if (bullBtn) bullBtn.classList.toggle("on", on);
   canvas.style.cursor = on ? "crosshair" : "";
-  if (on) { closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null); toast("🚜 Bulldozer : clique sur ce que tu veux démolir (remontée, piste, bâtiment, arrêt, route d'accès…). Échap ou le bouton pour arrêter."); }
+  if (on) { endCourse(); closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null); toast("🚜 Bulldozer : clique sur ce que tu veux démolir (remontée, piste, bâtiment, arrêt, route d'accès…). Échap ou le bouton pour arrêter."); }
 }
 function dozer(ev) {
-  const targets = [...eqs.map((e) => ({ k: "eq", o: e, g: e.o })), ...lifts.map((l) => ({ k: "lift", o: l, g: l.group })), ...pistes.map((p) => ({ k: "piste", o: p, g: p.group }))].filter((t) => t.g);
+  const targets = [...eqs.map((e) => ({ k: "eq", o: e, g: e.o })), ...lifts.map((l) => ({ k: "lift", o: l, g: l.group })), ...(courses || []).filter((c) => c.built).map((c) => ({ k: "course", o: c, g: c.group })), ...pistes.map((p) => ({ k: "piste", o: p, g: p.group }))].filter((t) => t.g);
   const hits = pick(ev, targets.map((t) => t.g));
   for (const h of hits) {
     let n = h.object, t = null; while (n && !(t = targets.find((x) => x.g === n))) n = n.parent;
     if (!t) continue;
     if (t.k === "eq") { const e = t.o; refund(e.type === "route_acces" ? spurCost(e.len) : EQ[e.type].cost, EQ[e.type].label); removeEq(e); toast("🚜 " + EQ[e.type].label + " démoli."); }
+    else if (t.k === "course") { const c = t.o; removeCourse(c, true); toast("🚜 Biathlon démoli (piste conservée)."); }
     else if (t.k === "lift") { const l = t.o; refund(liftCost(l.key, l.L), l.name); if (selected === l) select(null); removeLift(l); refreshUI(); toast("🚜 " + l.name + " démolie."); }
     else { const p = t.o; refund(pisteCost(p.lv, p.len), p.name); removePiste(p); refreshPistes(); toast("🚜 " + p.name + " démolie."); }
     return;
@@ -1636,7 +1640,79 @@ var race = null;
   race = new Race(scene, height);
   const mini = new MiniGame();
   race.onJoin = () => { race.hold = true; closeAll(); mini.play().then((res) => { race.hold = false; if (res) race.addPlayer(res); }); };
-  race.getPistes = () => pistes; race.onSpend = (c, v, w) => spend(c, v, w); race.onEarn = (c, v) => earn(c, v); race.onToast = toast; race.onSfx = (n, g) => audio.sfx(n, g);
+  race.getCourses = () => (courses || []).filter((c) => c.built); race.onSpend = (c, v, w) => spend(c, v, w); race.onEarn = (c, v) => earn(c, v); race.onToast = toast; race.onSfx = (n, g) => audio.sfx(n, g);
   const gv = document.querySelector('.t-view[data-view="gestion"]');
   if (gv) race.buildUI(gv, (p) => { closeAll(); if (mode === "orbit") { const q = p.path[p.path.length >> 1]; controls.target.set(q.x, q.y, q.z); camera.position.set(q.x + 90, q.y + 80, q.z + 90); } });
+})();
+
+/* ---------- Biathlon : Équipements → Courses (les camions aménagent une piste existante) ---------- */
+var courses = [], cbuild = false, courseBar = null, courseList = null;
+const courseCost = (g) => BIATHLON_COST + g * GRADIN_COST;
+function rebuildCourse(c) {
+  if (c.group) { scene.remove(c.group); c.group.traverse((o) => o.geometry?.dispose()); }
+  const v = buildCourseVisuals(c.piste, height, c.gradins); c.group = v.group; c.seats = v.seats; c.group.visible = c.built; scene.add(c.group);
+}
+function addCourse(p, g, left = 0) {
+  if (!p || courses.some((c) => c.piste === p)) return null;
+  const c = { piste: p, gradins: g, built: left <= 0, buildEnd: nowMin() + left, group: null, seats: [] };
+  rebuildCourse(c); courses.push(c); refreshCourses(); race?.refreshUI?.(); return c;
+}
+function removeCourse(c, refundIt) {
+  if (race?.course === c) race.finishUp(true);
+  scene.remove(c.group); c.group.traverse((o) => o.geometry?.dispose()); courses = courses.filter((x) => x !== c);
+  if (refundIt) refund(courseCost(c.gradins), "Biathlon"); refreshCourses(); race?.refreshUI?.();
+}
+function setGradins(c, n) {
+  if (n < 0 || n > MAX_GRADINS || n === c.gradins || race?.course === c) return;
+  if (n > c.gradins) { if (!spend("Constructions", (n - c.gradins) * GRADIN_COST, "Gradin")) return; } else refund((c.gradins - n) * GRADIN_COST, "Gradin");
+  c.gradins = n; rebuildCourse(c); refreshCourses(); race?.refreshUI?.();
+}
+function refreshCourses() {
+  if (!courseList) return; courseList.replaceChildren();
+  if (!courses.length) { const p = document.createElement("p"); p.className = "empty"; p.textContent = "Aucun biathlon. Trace d'abord une piste, puis clique « Biathlon »."; courseList.append(p); return; }
+  for (const c of courses) {
+    const r = document.createElement("div"); r.className = "prow"; r.style.cssText = "display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap";
+    const n = document.createElement("span"); n.className = "pname"; n.innerHTML = `<span>🏁 ${c.piste.name}</span><span>${c.built ? "prêt" : "🏗 en chantier"} · ${c.gradins} gradin(s) · ${c.gradins * 39} places</span>`;
+    const mk = (t, f) => { const b = document.createElement("button"); b.className = "btn mini"; b.textContent = t; b.onclick = f; return b; };
+    r.append(n, mk("−", () => setGradins(c, c.gradins - 1)), mk("+", () => setGradins(c, c.gradins + 1)), mk("✕", () => { removeCourse(c, true); }));
+    courseList.append(r);
+  }
+}
+function endCourse() { cbuild = false; if (courseBar) courseBar.style.display = "none"; canvas.style.cursor = ""; }
+function startCourse() {
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null); setBull(false); cbuild = true; canvas.style.cursor = "crosshair";
+  if (!courseBar) { courseBar = document.createElement("div"); courseBar.style.cssText = "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:30;padding:8px 14px;border-radius:10px;background:rgba(10,14,22,.9);color:#fff;font:600 14px system-ui;display:flex;gap:12px;align-items:center";
+    const t = document.createElement("span"); t.textContent = "🏁 Clique sur la piste à transformer en biathlon"; const b = document.createElement("button"); b.textContent = "✕ Annuler"; b.style.cssText = "padding:6px 10px;border:0;border-radius:8px;background:#d8323b;color:#fff;font:600 13px system-ui"; b.onclick = endCourse; courseBar.append(t, b); document.body.append(courseBar); }
+  courseBar.style.display = "flex"; toast("🏁 Biathlon : clique sur une de tes pistes.");
+}
+function pickCourse(ev) {
+  for (const h of pick(ev, pistes.map((p) => p.group))) { let n = h.object, p = null; while (n && !(p = pistes.find((x) => x.group === n))) n = n.parent; if (p) return courseDialog(p); }
+  toast("Clique sur une piste (trace-en une d'abord si besoin).");
+}
+function courseDialog(p) {
+  if (p.len < 150) return toast("Piste trop courte pour un biathlon (150 m minimum).");
+  if (courses.some((c) => c.piste === p)) return toast("Cette piste est déjà un biathlon.");
+  endCourse(); let g = 2;
+  const ov = document.createElement("div"); ov.style.cssText = "position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center";
+  const card = document.createElement("div"); card.style.cssText = "background:#0f1722;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:18px;width:min(92vw,380px);font:14px system-ui,sans-serif";
+  card.innerHTML = `<h3 style="margin:0 0 8px">🏁 Biathlon sur ${p.name}</h3><p style="opacity:.75;margin:0 0 12px">Les camions aménagent la piste : arches de départ et d'arrivée, 2 pas de tir et des gradins près de l'arrivée (39 places chacun).</p>`;
+  const rg = document.createElement("input"); rg.type = "range"; rg.min = 0; rg.max = MAX_GRADINS; rg.value = g; rg.style.width = "100%";
+  const info = document.createElement("p"), sum = () => { info.innerHTML = `<b>${g} gradin(s)</b> · ${g * 39} places · coût <b>${courseCost(g).toLocaleString("fr-FR")} €</b>`; }; rg.oninput = () => { g = +rg.value; sum(); }; sum();
+  const bt = document.createElement("div"); bt.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:10px";
+  const ok = document.createElement("button"), no = document.createElement("button"); for (const [b, t, c] of [[ok, "Construire", "#2a8d3f"], [no, "Annuler", "#555"]]) { b.textContent = t; b.style.cssText = `padding:8px 14px;border:0;border-radius:8px;background:${c};color:#fff;font:600 14px system-ui`; }
+  no.onclick = () => ov.remove();
+  ok.onclick = () => {
+    if (!spend("Constructions", courseCost(g), "Biathlon")) return;
+    const depot = !!fleet && fleet.buildings.some((b) => b.type === "entrepot"), left = depot ? 240 : 0, c = addCourse(p, g, left);
+    if (c && depot) { const P = p.path, N = P.length - 1; for (const f of [0, 0.4, 0.75, 1]) fleet.job(P[Math.round(f * N)].x, P[Math.round(f * N)].z, { until: c.buildEnd, name: "BIATHLON" }); toast("🏗 Les camions partent aménager le biathlon (environ 4 h de jeu)."); }
+    else toast("🏁 Biathlon construit (sans entrepôt à camions, c'est instantané).");
+    ov.remove();
+  };
+  bt.append(no, ok); card.append(rg, info, bt); ov.append(card); document.body.append(ov);
+}
+(() => {
+  const eb = $("eq-build"); if (!eb) return;
+  const box = document.createElement("div"); box.style.cssText = "margin-top:12px"; const h = document.createElement("h3"); h.textContent = "🏁 Courses";
+  const b = document.createElement("button"); b.className = "btn"; b.textContent = "Biathlon (piste de course + gradins)"; b.onclick = startCourse; courseList = document.createElement("div"); box.append(h, b, courseList); eb.after(box); refreshCourses();
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && cbuild) endCourse(); });
 })();
