@@ -38,12 +38,29 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
     <img class="logo" src="assets/logo.jpeg" alt="SkiingFrench – Resort Management, station de ski">
     <nav class="buttons">
       <button id="btn-new" class="btn primary">Nouvelle partie</button>
+      <div id="newchoice" class="saves hidden">
+        <button id="btn-camp" class="btn">🏔️ Campagne <small>(250 000 €, objectifs, tutoriel)</small></button>
+        <button id="btn-sand" class="btn">🧪 Bac à sable <small>(tout contrôler : argent, météo, clients…)</small></button>
+      </div>
       <button id="btn-cont" class="btn" disabled>Continuer</button>
-      <div id="saves" class="saves"></div>
-      <button class="btn" disabled>Options</button>
+      <button id="btn-opt" class="btn">Options</button>
+      <button id="btn-intro" class="btn ghost">🎬 Revoir l'intro</button>
       <button id="btn-fs-menu" class="btn ghost">Plein écran</button>
       <button id="btn-install" class="btn ghost hidden">Installer l'application</button>
     </nav>
+    <div id="savepanel" class="mpanel hidden">
+      <h2>Continuer</h2>
+      <p class="empty">Choisis ta partie. 🗑 supprime un monde.</p>
+      <div id="saves" class="saves"></div>
+      <button id="sp-back" class="btn ghost">‹ Retour</button>
+    </div>
+    <div id="optpanel" class="mpanel hidden">
+      <h2>Options</h2>
+      <p class="empty">Clique sur « Changer » puis appuie sur la touche voulue.</p>
+      <div id="keylist" class="saves"></div>
+      <button id="op-reset" class="btn ghost">Touches par défaut</button>
+      <button id="op-back" class="btn ghost">‹ Retour</button>
+    </div>
     <p id="ios-hint" class="version hidden">iPhone / iPad : touche Partager <b>⎙</b> puis « Sur l'écran d'accueil » pour installer.</p>
     <p class="version">Version 0.5 · tablette, saisons</p>
   </section>
@@ -70,7 +87,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
   <div id="tablet" class="overlay hidden">
     <section class="tablet" role="dialog" aria-label="Tablette de gestion">
       <div class="t-status">
-        <b id="t-clock">08:00</b><span id="t-day">Jour 1 · Lun.</span><span id="t-cheat" class="t-cheat hidden">TRICHE</span>
+        <b id="t-clock">08:00</b><span id="t-day">Jour 1 · Lun.</span><span id="t-cheat" class="t-cheat hidden">TRICHE</span><span id="t-sand" class="t-cheat sand hidden">BAC À SABLE</span>
         <span class="spacer"></span><span id="t-season">❄ Hiver</span><button class="t-close" data-close>Fermer</button>
       </div>
       <div class="t-screen">
@@ -89,7 +106,46 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
             <button class="app" data-app="finances"><i>💶</i><span>Finances</span></button>
             <button class="app" data-app="flotte"><i>🚜</i><span>Flotte</span></button>
             <button class="app" data-app="objectifs"><i>🎯</i><span>Objectifs</span></button>
+            <button class="app hidden" id="app-bac" data-app="bac"><i>🧪</i><span>Bac à sable</span></button>
           </div>
+        </div>
+
+        <div class="t-view hidden" data-view="bac">
+          <header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>🧪 Bac à sable</h2></header>
+          <section class="block"><h3>Argent</h3>
+            <div class="grid">
+              <button class="btn" data-bm="10000">+10 000 €</button><button class="btn" data-bm="100000">+100 000 €</button>
+              <button class="btn" data-bm="1000000">+1 M€</button><button class="btn" data-bm="-1">Solde à 0</button>
+            </div>
+            <label class="sw"><input type="checkbox" id="bo-free"><i></i><span>Construction gratuite</span></label>
+            <label class="sw"><input type="checkbox" id="bo-nocost"><i></i><span>Pas de frais (énergie, salaires, entretien)</span></label>
+          </section>
+          <section class="block"><h3>Météo</h3>
+            <div class="grid" id="bo-wx">
+              <button class="btn" data-w="clair">☀️ Soleil</button><button class="btn" data-w="nuageux">☁️ Nuageux</button>
+              <button class="btn" data-w="neige">🌨️ Neige</button><button class="btn" data-w="brouillard">🌫️ Brouillard</button>
+              <button class="btn" data-w="tempete">🌪️ Tempête</button><button class="btn" data-w="vent">💨 Vent fort</button>
+              <button class="btn" data-w="pluie">🌧️ Pluie</button><button class="btn" data-w="orage">⛈️ Orage</button>
+            </div>
+            <label class="sw"><input type="checkbox" id="bo-hold"><i></i><span>Garder cette météo (ne plus changer)</span></label>
+            <button class="btn" id="bo-season">Changer de saison</button>
+          </section>
+          <section class="block"><h3>Clients</h3>
+            <div class="grid">
+              <button class="btn" data-bc="100">+100</button><button class="btn" data-bc="300">+300</button>
+              <button class="btn" data-bc="1000">+1000</button><button class="btn" id="bo-empty">Vider le domaine</button>
+            </div>
+            <p class="empty">Affluence normale :</p>
+            <div class="presets" id="bo-crowd"><button class="btn mini" data-bk="0">Aucune</button><button class="btn mini" data-bk="0.5">×0,5</button><button class="btn mini on" data-bk="1">×1</button><button class="btn mini" data-bk="2">×2</button><button class="btn mini" data-bk="4">×4</button></div>
+          </section>
+          <section class="block"><h3>Temps</h3>
+            <div class="presets" id="bo-speed"><button class="btn mini" data-ts="1">×1</button><button class="btn mini" data-ts="3">×3</button><button class="btn mini" data-ts="10">×10</button><button class="btn mini" data-ts="30">×30</button><button class="btn mini" data-ts="60">×60</button></div>
+            <div class="grid"><button class="btn" id="bo-hour">+1 heure</button><button class="btn" id="bo-day">Jour suivant</button></div>
+          </section>
+          <section class="block"><h3>Remontées</h3>
+            <div class="grid"><button class="btn" id="bo-start">Tout démarrer</button><button class="btn" id="bo-stop">Tout arrêter</button><button class="btn" id="bo-fix">Tout réparer</button></div>
+            <label class="sw"><input type="checkbox" id="bo-safe"><i></i><span>Aucune panne, aucune rupture par le vent</span></label>
+          </section>
         </div>
 
         <div class="t-view hidden" data-view="gestion">
@@ -145,7 +201,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
           <section class="block">
             <div id="eq-list" class="list"><p class="empty">Aucun équipement posé.</p></div>
         <div id="eq-build" class="grid"></div>
-        <p class="empty">Clique sur la montagne pour poser (plusieurs de suite), Échap pour arrêter.</p>
+        <p class="empty">Clique sur la montagne pour poser (un clic = une pose ; Maj + clic pour en poser plusieurs).</p>
           </section>
         </div>
 
@@ -302,5 +358,7 @@ if ("serviceWorker" in navigator) addEventListener("load", () => navigator.servi
 </div>
 
 <script type="module" src="js/main.js"></script>
+  <div id="bbar" class="hidden"><button id="bb-r" class="btn">↻ Tourner</button><button id="bb-x" class="btn">✕ Annuler la pose</button></div>
+  <div id="intro" class="hidden"><i class="ib t"></i><i class="ib b"></i><div id="intro-cap"></div><em>Clique ou appuie sur une touche pour passer</em><u></u></div>
 </body>
 </html>
