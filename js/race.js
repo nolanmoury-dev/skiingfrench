@@ -1,0 +1,165 @@
+import * as THREE from "three";
+
+/* Courses : un biathlon par jour à l'heure réglée dans Gestion. Les concurrents partent à intervalles, skient la piste choisie,
+   s'arrêtent à deux pas de tir (chaque cible ratée = temps perdu), puis passent la ligne. Des spectateurs se placent le long de la piste. */
+const NAMES = ["Léa", "Hugo", "Emma", "Lucas", "Chloé", "Louis", "Jade", "Nathan", "Manon", "Enzo", "Camille", "Tom", "Inès", "Raphaël", "Zoé", "Arthur", "Lina", "Jules", "Sarah", "Théo", "Alice", "Noah", "Eva", "Maël", "Lola", "Paul", "Clara", "Axel", "Anna", "Nino", "Mila", "Adam"];
+const SIZES = { petite: 8, moyenne: 16, grande: 30 };
+const PW = 14, MAXR = 40, MAXS = 400, RANGES = [0.4, 0.75];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const rnd = (a, b) => a + Math.random() * (b - a);
+export const defCfg = () => ({ on: true, time: 840, size: "moyenne", crowd: 120, piste: 0 });
+
+export class Race {
+  constructor(scene, height) {
+    this.scene = scene; this.h = height; this.cfg = defCfg(); this.st = "idle"; this.t = 0; this.racers = []; this.res = []; this.piste = null; this.hudT = 0;
+    this.onSpend = null; this.onEarn = null; this.onToast = null; this.onSfx = null; this.getPistes = () => [];
+    this.root = new THREE.Group(); this.root.visible = false; scene.add(this.root);
+    this.deco = new THREE.Group(); this.root.add(this.deco);
+    const bg = new THREE.CylinderGeometry(0.28, 0.34, 1.1, 8); bg.translate(0, 0.55, 0); const hg = new THREE.SphereGeometry(0.22, 8, 6); hg.translate(0, 1.3, 0);
+    const bm = () => new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }), hm = () => new THREE.MeshStandardMaterial({ color: 0xf0c8a0, roughness: 0.9 });
+    const mk = (g, m, n) => { const o = new THREE.InstancedMesh(g, m, n); o.count = 0; o.frustumCulled = false; o.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); this.root.add(o); return o; };
+    this.rb = mk(bg, bm(), MAXR); this.rh = mk(hg, hm(), MAXR); this.sb = mk(bg, bm(), MAXS); this.sh = mk(hg, hm(), MAXS);
+    this.d = new THREE.Object3D(); this.col = new THREE.Color();
+    this.hud = document.createElement("div");
+    this.hud.style.cssText = "position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:25;padding:6px 14px;border-radius:10px;background:rgba(10,14,22,.82);color:#fff;font:600 14px system-ui,sans-serif;pointer-events:none;display:none;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis";
+    document.body.append(this.hud);
+  }
+  say(m) { this.onToast?.(m); }
+  get running() { return this.st !== "idle"; }
+  reset() { this.finishUp(true); this.res = []; this.renderResults?.(); }
+
+  /* ---- Horloge du jeu : annonce 30 min avant, lance à l'heure ---- */
+  minuteTick(min, ctx) {
+    const c = this.cfg; if (!c.on || this.st !== "idle") return;
+    if (min === c.time - 30 && ctx.open && ctx.pistes.length) this.say(`🏁 Biathlon dans 30 minutes (${hhmm(c.time)}).`);
+    if (min !== c.time) return;
+    if (!ctx.open) return this.say("🏁 Course annulée : le domaine est fermé à cette heure.");
+    if (ctx.storm) return this.say("🏁 Course reportée à demain : tempête.");
+    const e = this.begin(ctx.pistes); if (e) this.say("🏁 Course annulée : " + e);
+  }
+
+  /* ---- Début ---- */
+  begin(pistes) {
+    if (this.st !== "idle") return "une course est déjà en cours.";
+    let p = pistes.find((x) => x.id === this.cfg.piste); if (!p) p = [...pistes].sort((a, b) => b.len - a.len)[0];
+    if (!p) return "trace d'abord une piste.";
+    if (p.len < 150) return "la piste est trop courte (150 m minimum).";
+    const n = SIZES[this.cfg.size] || 16, cost = 2000 + 60 * n + 5 * this.cfg.crowd;
+    if (this.onSpend && !this.onSpend("Courses", cost, "Organisation de la course")) return "pas assez d'argent (" + cost + " €).";
+    this.piste = p; this.wasClosed = !!p.closed; p.closed = true; this.t = 0; this.res = []; this.st = "run"; this.n = n;
+    this.buildDeco(); this.buildRacers(n); this.buildCrowd(); this.root.visible = true;
+    this.say(`🏁 Biathlon sur ${p.name} : ${n} concurrents, ${this.cfg.crowd} spectateurs. La piste est fermée au public.`); this.onSfx?.("toast"); this.renderResults?.();
+    return null;
+  }
+  yawOf(tx, tz) { return Math.atan2(-tz, tx); }
+  buildDeco() {
+    this.deco.clear(); const P = this.piste.path, N = P.length - 1, pi = this.piste;
+    const arch = (i, col) => {
+      const q = P[i], nx = pi.nx[i], nz = pi.nz[i], g = new THREE.Group(), m = new THREE.MeshBasicMaterial({ color: col });
+      for (const s of [-1, 1]) { const x = q.x + nx * s * (PW / 2 + 0.5), z = q.z + nz * s * (PW / 2 + 0.5), y = this.h(x, z); const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 5, 6), m); post.position.set(x, y + 2.5, z); g.add(post); }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(PW + 1.6, 0.8, 0.3), m); beam.position.set(q.x, this.h(q.x, q.z) + 5, q.z); beam.rotation.y = Math.atan2(-nz, nx); g.add(beam); return g;
+    };
+    this.deco.add(arch(0, 0x2a8d3f), arch(N, 0xd8323b));
+    for (const f of RANGES) {
+      const i = Math.round(f * N), q = P[i], nx = pi.nx[i], nz = pi.nz[i], tx = nz, tz = -nx, g = new THREE.Group();
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(9, 1.2, 0.4), new THREE.MeshStandardMaterial({ color: 0x20252e })); wall.position.y = 0.6; g.add(wall);
+      for (let k = 0; k < 5; k++) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), new THREE.MeshBasicMaterial({ color: k % 2 ? 0xffffff : 0xd8323b })); t.rotation.x = Math.PI / 2; t.position.set(-3.2 + k * 1.6, 1.5, -0.3); g.add(t); }
+      const off = PW / 2 + 4, x = q.x + nx * off, z = q.z + nz * off; g.position.set(x, this.h(x, z), z); g.rotation.y = this.yawOf(tx, tz); this.deco.add(g);
+    }
+  }
+  buildRacers(n) {
+    const names = [...NAMES].sort(() => Math.random() - 0.5), order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+    this.racers = order.map((b, k) => ({ bib: b + 1, name: names[k % names.length], s: 0, startAt: 20 + k * 6, base: rnd(8, 11.5), acc: rnd(0.55, 0.92), next: 0, shoot: 0, miss: 0, fin: false, time: 0, lane: rnd(-4, 4), hue: (b / n) }));
+    this.rb.count = this.rh.count = n;
+    this.racers.forEach((r) => { this.col.setHSL(r.hue, 0.85, 0.5); this.rb.setColorAt(r.bib - 1, this.col); this.col.set(0xf0c8a0); this.rh.setColorAt(r.bib - 1, this.col); });
+    this.rb.instanceColor.needsUpdate = this.rh.instanceColor.needsUpdate = true;
+  }
+  buildCrowd() {
+    const n = clamp(Math.round(this.cfg.crowd), 0, MAXS), P = this.piste.path, N = P.length - 1, pi = this.piste; this.crowd = [];
+    for (let k = 0; k < n; k++) {
+      const r = Math.random(), f = r < 0.4 ? rnd(0.93, 1) : r < 0.65 ? RANGES[Math.random() < 0.5 ? 0 : 1] + rnd(-0.04, 0.04) : rnd(0.03, 0.95);
+      const i = clamp(Math.round(f * N), 0, N), side = Math.random() < 0.5 ? -1 : 1, off = side * (PW / 2 + 1.5 + Math.random() * 5);
+      let x = P[i].x + pi.nx[i] * off, z = P[i].z + pi.nz[i] * off;
+      if (side > 0 && RANGES.some((q) => Math.abs(i - q * N) < 4)) { x = P[i].x - pi.nx[i] * Math.abs(off); z = P[i].z - pi.nz[i] * Math.abs(off); }
+      this.crowd.push({ x, z, y: this.h(x, z), ph: rnd(0, 6.28), yaw: Math.atan2(P[i].x - x, P[i].z - z) });
+      this.col.setHSL(Math.random(), 0.7, 0.5); this.sb.setColorAt(k, this.col); this.col.set(0xf0c8a0); this.sh.setColorAt(k, this.col);
+    }
+    this.sb.count = this.sh.count = n; this.sb.instanceColor.needsUpdate = this.sh.instanceColor.needsUpdate = true;
+  }
+
+  /* ---- Mise à jour à chaque image (temps du jeu) ---- */
+  update(dt) {
+    if (this.st === "idle") return; this.t += dt;
+    const pi = this.piste, P = pi.path, N = P.length - 1, L = pi.len, d = this.d; let lead = null, fin = 0;
+    if (this.st === "run") for (const r of this.racers) {
+      if (r.fin) continue;
+      if (this.t >= r.startAt) {
+        if (r.shoot > 0) { r.shoot -= dt; if (r.shoot <= 0) this.onSfx?.("shot", 0.5); }
+        else {
+          const i = clamp(Math.floor(r.s / pi.ds), 0, N - 1), v = r.base * (0.8 + 2.5 * clamp(pi.slope[i], -0.1, 0.3));
+          r.s += v * dt;
+          if (r.next < RANGES.length && r.s >= RANGES[r.next] * L) { r.next++; let m = 0; for (let k = 0; k < 5; k++) if (Math.random() > r.acc) m++; r.miss += m; r.shoot = 4 + m * 3.5; this.onSfx?.("shot", 0.6); }
+          if (r.s >= L) { r.s = L; r.fin = true; r.time = this.t - r.startAt; this.res.push(r); this.onSfx?.("cheer", 0.7); }
+        }
+      }
+    }
+    for (const r of this.racers) {
+      const f = clamp(r.s / pi.ds, 0, N), i = Math.floor(f), j = Math.min(N, i + 1), u = f - i;
+      const x = P[i].x + (P[j].x - P[i].x) * u + (pi.nx[i] * r.lane) * 0.6, z = P[i].z + (P[j].z - P[i].z) * u + (pi.nz[i] * r.lane) * 0.6;
+      const yw = Math.atan2(P[j].x - P[i].x || 0.001, P[j].z - P[i].z || 0.001), lean = r.shoot > 0 ? 0.25 : 0;
+      d.position.set(x, this.h(x, z) + 0.5, z); d.rotation.set(lean, yw, 0); d.scale.setScalar(1); d.updateMatrix();
+      this.rb.setMatrixAt(r.bib - 1, d.matrix); this.rh.setMatrixAt(r.bib - 1, d.matrix);
+      if (r.fin) fin++; else if (this.t >= r.startAt && (!lead || r.s > lead.s)) lead = r;
+    }
+    this.rb.instanceMatrix.needsUpdate = this.rh.instanceMatrix.needsUpdate = true;
+    const excite = this.st === "run" && this.racers.some((r) => this.t >= r.startAt && !r.fin) ? 1 : 0.25;
+    this.crowd.forEach((c, k) => { d.position.set(c.x, c.y + Math.abs(Math.sin(this.t * 4 + c.ph)) * 0.35 * excite, c.z); d.rotation.set(0, c.yaw, 0); d.updateMatrix(); this.sb.setMatrixAt(k, d.matrix); this.sh.setMatrixAt(k, d.matrix); });
+    this.sb.instanceMatrix.needsUpdate = this.sh.instanceMatrix.needsUpdate = true;
+    if (this.st === "run" && fin === this.racers.length) this.finishRace();
+    else if (this.st === "done" && this.t - this.doneAt > 90) this.finishUp(false);
+    this.hudT -= dt; if (this.hudT <= 0) { this.hudT = 0.25; this.drawHud(lead, fin); }
+  }
+  drawHud(lead, fin) {
+    if (this.st === "idle") { this.hud.style.display = "none"; return; }
+    this.hud.style.display = "block";
+    if (this.st === "done") { const w = this.res.slice(0, 3).map((r, i) => `${["🥇", "🥈", "🥉"][i]} ${r.name}`).join("  "); this.hud.textContent = "🏁 Arrivée · " + w; return; }
+    const first = Math.min(...this.racers.map((r) => r.startAt)), wait = first - this.t;
+    this.hud.textContent = wait > 0 ? `🏁 Biathlon · ${this.piste.name} · départ dans ${Math.ceil(wait)} s` : `🏁 Biathlon · ${this.piste.name} · en tête : ${lead ? lead.name + " (n°" + lead.bib + ")" : "—"} · ${fin}/${this.racers.length} arrivés`;
+  }
+  finishRace() {
+    this.st = "done"; this.doneAt = this.t; this.res.sort((a, b) => a.time - b.time);
+    const w = this.res[0], gain = 500 * this.racers.length + 14 * this.crowd.length + 800;
+    this.onEarn?.("Courses", gain); this.onSfx?.("cheer", 1);
+    this.say(`🏆 ${w.name} (n°${w.bib}) gagne le biathlon en ${fmtT(w.time)} ! Billetterie et sponsors : +${gain.toLocaleString("fr-FR")} €.`); this.renderResults?.();
+  }
+  finishUp(silent) {
+    if (this.st === "idle") return; this.st = "idle"; this.root.visible = false; this.deco.clear(); this.racers = []; this.crowd = []; this.rb.count = this.rh.count = this.sb.count = this.sh.count = 0;
+    if (this.piste && !this.wasClosed) this.piste.closed = false; this.hud.style.display = "none"; if (!silent) this.say("La piste rouvre au public."); this.piste = null;
+  }
+
+  /* ---- Interface dans l'app Gestion ---- */
+  buildUI(host, jump) {
+    const box = document.createElement("div"); box.style.cssText = "margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,.15)"; this.jump = jump;
+    const row = (label, el, val) => { const r = document.createElement("div"); r.className = "prow"; r.style.cssText = "display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"; const l = document.createElement("span"); l.textContent = label; l.style.minWidth = "120px"; r.append(l, el); if (val) r.append(val); box.append(r); return r; };
+    const h = document.createElement("h3"); h.textContent = "🏁 Courses (biathlon)"; box.append(h);
+    const on = document.createElement("input"); on.type = "checkbox"; on.onchange = () => (this.cfg.on = on.checked); row("Course chaque jour", on);
+    const tm = document.createElement("input"); tm.type = "range"; tm.min = 600; tm.max = 1200; tm.step = 15; const tv = document.createElement("b"); tm.oninput = () => { this.cfg.time = +tm.value; tv.textContent = hhmm(this.cfg.time); }; row("Heure", tm, tv);
+    const sz = document.createElement("select"); [["petite", "Petite (8 concurrents)"], ["moyenne", "Moyenne (16)"], ["grande", "Grande (30)"]].forEach(([v, t]) => sz.append(new Option(t, v))); sz.onchange = () => (this.cfg.size = sz.value); row("Taille", sz);
+    const cr = document.createElement("input"); cr.type = "range"; cr.min = 0; cr.max = MAXS; cr.step = 10; const cv = document.createElement("b"); cr.oninput = () => { this.cfg.crowd = +cr.value; cv.textContent = cr.value; }; row("Spectateurs", cr, cv);
+    const ps = document.createElement("select"); ps.onchange = () => (this.cfg.piste = +ps.value); row("Piste", ps);
+    const go = document.createElement("button"); go.className = "btn"; go.textContent = "▶ Lancer la course maintenant"; go.onclick = () => { const e = this.begin(this.getPistes()); if (e) this.say("🏁 " + e); this.refreshUI(); };
+    const see = document.createElement("button"); see.className = "btn"; see.textContent = "🎥 Voir la piste"; see.onclick = () => { if (this.piste) this.jump?.(this.piste); else { const p = this.getPistes().find((x) => x.id === this.cfg.piste) || this.getPistes()[0]; if (p) this.jump?.(p); } };
+    const bt = document.createElement("div"); bt.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"; bt.append(go, see); box.append(bt);
+    const info = document.createElement("p"); info.style.cssText = "opacity:.7;font-size:12px;margin:4px 0"; info.textContent = "La piste de course est fermée au public pendant l'épreuve. Coût : 2 000 € + 60 €/concurrent + 5 €/spectateur. Recettes : billetterie et sponsors."; box.append(info);
+    const res = document.createElement("div"); res.style.cssText = "font-size:13px"; box.append(res); host.append(box);
+    this.renderResults = () => { res.replaceChildren(); if (!this.res.length) return; const t = document.createElement("div"); t.innerHTML = "<b>Dernier classement</b>" + this.res.slice(0, 10).map((r, i) => `<div>${i + 1}. n°${r.bib} ${r.name} · ${fmtT(r.time)} · ${r.miss} raté${r.miss > 1 ? "s" : ""}</div>`).join(""); res.append(t); };
+    this.refreshUI = () => {
+      on.checked = this.cfg.on; tm.value = this.cfg.time; tv.textContent = hhmm(this.cfg.time); sz.value = this.cfg.size; cr.value = this.cfg.crowd; cv.textContent = this.cfg.crowd;
+      const ls = this.getPistes(); ps.replaceChildren(new Option("Automatique (la plus longue)", 0)); ls.forEach((p) => ps.append(new Option(`${p.name} · ${Math.round(p.len)} m`, p.id))); ps.value = this.cfg.piste; if (ps.value !== String(this.cfg.piste)) { this.cfg.piste = 0; ps.value = 0; }
+      go.disabled = this.st !== "idle"; this.renderResults();
+    };
+    this.refreshUI();
+  }
+}
+const hhmm = (v) => String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0");
+const fmtT = (s) => Math.floor(s / 60) + " min " + String(Math.round(s % 60)).padStart(2, "0") + " s";
