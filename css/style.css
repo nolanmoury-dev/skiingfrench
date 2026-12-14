@@ -272,3 +272,31 @@ input { -webkit-user-select: text; user-select: text; }
 .topbar .icon-btn, .topbar .chip { white-space: nowrap; flex-shrink: 0; }
 .topbar { overflow: hidden; }
 @media (max-width: 1280px) { .topbar .title, #state { display: none; } }
+
+.t-cheat.sand { background: var(--blue, #2f6fb8); animation: none; }
+.saves .srow { display: flex; gap: 6px; }
+.saves .srow .btn:first-child { flex: 1; text-align: left; }
+.saves .srow .del { flex: 0 0 auto; width: 46px; color: #ff6b6b; }
+.saves .srow .del.sure { background: #c0392b; color: #fff; width: auto; }
+.btn small { opacity: .7; font-weight: 400; }
+
+.menu .mpanel { display: grid; gap: 10px; max-height: 60vh; overflow: auto; color: var(--navy); margin-top: 6px; text-align: left; }
+.menu .mpanel.hidden { display: none; }
+.menu .mpanel h2 { margin: 0; }
+.menu .card.hidden { display: none; }
+.keyrow { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.keyrow .btn { width: 110px; flex: 0 0 110px; font-size: 16px; padding: 8px; }
+.keyrow .btn.wait { background: var(--navy); color: #fff; animation: blink 1s infinite; }
+#bbar { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 6; }
+#bbar.hidden { display: none; }
+
+#intro { position: fixed; inset: 0; z-index: 40; pointer-events: none; --fade: 1; font-family: var(--font-title); }
+#intro.hidden { display: none; }
+#intro .ib { position: absolute; left: 0; right: 0; height: 12vh; background: #000; }
+#intro .ib.t { top: 0; } #intro .ib.b { bottom: 0; }
+#intro u { position: absolute; inset: 0; background: #000; opacity: var(--fade); }
+#intro-cap { position: absolute; left: 0; right: 0; bottom: 20vh; text-align: center; color: #fff; text-shadow: 0 3px 18px rgba(0,0,0,.7); opacity: 0; transform: translateY(14px); transition: opacity .6s, transform .6s; }
+#intro-cap.show { opacity: 1; transform: none; }
+#intro-cap b { display: block; font-size: clamp(26px, 5vw, 56px); letter-spacing: .06em; text-transform: uppercase; }
+#intro-cap span { display: block; margin-top: 6px; font-size: clamp(14px, 2.4vw, 24px); letter-spacing: .12em; opacity: .9; }
+#intro em { position: absolute; right: 18px; bottom: calc(12vh + 10px); color: #fff; opacity: .7; font: 400 13px var(--font-body, sans-serif); font-style: normal; }
