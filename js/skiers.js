@@ -192,7 +192,7 @@ export class Skiers {
     for (const s of this.list) {
       if ((s.st !== "ride" && s.st !== "board") || s.lift !== l) continue;
       const pax = s.veh?.pax; if (pax) { const k = pax.indexOf(s); if (k >= 0) pax.splice(k, 1); }
-      s.y = this.h(s.x, s.z); s.st = "down"; s.downT = 0; s.v = 0; s.helped = false; s.lean = 0; s.veh = null; s.lift = null; this.pose(s, false);
+      s.y = this.h(s.x, s.z); s.st = "down"; s.downT = 0; s.v = 0; s.helped = false; s.serious = true; s.lean = 0; s.veh = null; s.lift = null; this.pose(s, false);
       this.stats.accidents++; this.onAccident?.(s, { name: l.name }); n++;
     }
     return n;
