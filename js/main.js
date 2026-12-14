@@ -394,11 +394,24 @@ const EQ = {
 };
 const mk = (t) => (isBuilding(t) ? makeBuilding(t) : isStop(t) ? makeStop(t) : t === "passage_pieton" ? makeCrosswalk(road.W) : t === "plan_pistes" ? makePlanSign() : t === "restaurant" ? makeRestaurant() : makeProp(t));
 /* route : les arrêts se collent au bord de la route, face à elle ; le passage piéton se pose sur la chaussée */
+function spurNear(x, z) {                                // point le plus proche d'une route d'accès construite
+  let best = null;
+  for (const e of eqs) {
+    if (e.type !== "route_acces" || !e.path) continue; const P = e.path;
+    for (let i = 0; i < P.length - 1; i++) {
+      const a = P[i], b = P[i + 1], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1; let t = ((x - a.x) * dx + (z - a.z) * dz) / l2; t = Math.max(0, Math.min(1, t));
+      const px = a.x + dx * t, pz = a.z + dz * t, d = Math.hypot(x - px, z - pz);
+      if (!best || d < best.d) { const l = Math.sqrt(l2), nx = -dz / l, nz = dx / l; best = { d, px, pz, nx, nz, sd: (x - px) * nx + (z - pz) * nz }; }
+    }
+  }
+  return best;
+}
 function snapEq(type, x, z) {
   const k = EQ[type].snap; if (!k || !road) return { x, z, yaw: null, ok: true };
-  const r = road.near(x, z);
-  if (k === "cw") return { x: r.px, z: r.pz, yaw: Math.atan2(r.nx, r.nz), ok: r.d < 45 };
-  const S = STOPS[type], sg = r.sd >= 0 ? 1 : -1, off = road.W / 2 + 1 + S.hd;
+  const r0 = road.near(x, z);
+  if (k === "cw") return { x: r0.px, z: r0.pz, yaw: Math.atan2(r0.nx, r0.nz), ok: r0.d < 45 };
+  const sp = spurNear(x, z), r = sp && sp.d < r0.d ? sp : r0;
+  const S = STOPS[type], sg = r.sd >= 0 ? 1 : -1, off = (r === sp ? 3.6 : road.W / 2) + 1 + S.hd;
   return { x: r.px + r.nx * sg * off, z: r.pz + r.nz * sg * off, yaw: Math.atan2(-r.nx * sg, -r.nz * sg), ok: r.d < 90 };
 }
 let eqs = [], ebuild = null;
@@ -563,6 +576,7 @@ function refreshPistes() {
     if (p.groom > 0.02) b.querySelector("span:last-child").prepend(`🧹 ${Math.round(p.groom * (p.gprog || 0) * 100)} % · `);
     r.append(b, gm, c, d); box.append(r);
   }
+  refreshOuv();
 }
 LEVELS.forEach((L, lv) => { const b = document.createElement("button"); b.className = "btn"; b.textContent = "Piste " + L.name; b.style.borderColor = L.css; b.style.color = L.css; b.onclick = () => startPiste(lv); $("piste-build").append(b); });
 let skiers = null;
@@ -694,9 +708,10 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerup", (e) => {
   if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   if (!playing || mode === "fps" || overlayOpen()) return;
+  if (bull) { if (ebuild || pbuild || build) setBull(false); else { dozer(e); return; } }
   if (ebuild) {
     const h = pick(e, [terrain])[0]; if (!h) return;
-    const sn = snapEq(ebuild.type, h.point.x, h.point.z); if (!sn.ok) { toast(EQ[ebuild.type].snap === "cw" ? "Pose le passage piéton sur la route." : "Pose-le au bord de la route."); return; }
+    const sn = snapEq(ebuild.type, h.point.x, h.point.z); if (!sn.ok) { toast(EQ[ebuild.type].snap === "cw" ? "Pose le passage piéton sur la route." : "Pose-le au bord d'une route."); return; }
     if (!spend("Constructions", EQ[ebuild.type].cost, EQ[ebuild.type].label)) return;
     addEq(ebuild.type, sn.x, sn.z, sn.yaw ?? ebuild.yaw, true, true); if (!e.shiftKey) endEbuild(); return;
   }
@@ -817,7 +832,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), closed: p.closed ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -969,7 +984,7 @@ function startGame(data, kind) {
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
-  for (const j of data?.pistes || []) addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z })));
+  for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; }
   for (const [t, x, z, y, on, pp] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null);
   refreshPistes(); refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
@@ -1070,6 +1085,7 @@ function showView(n) {
   if (n === "gestion") refreshGestion();
   if (n === "finances") finUI(true);
   if (n === "objectifs") goalsTick();
+  if (n === "ouverture") refreshOuv();
   if (n === "appel") setTimeout(() => $("ph-input").focus(), 380);
 }
 document.querySelectorAll("[data-app]").forEach((b) => (b.onclick = () => showView(b.dataset.app)));
@@ -1548,6 +1564,64 @@ function addSpur(pts) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
   const o = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x3b4049, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); o.receiveShadow = true;
   const g = new THREE.Group(); g.add(o); scene.add(g); g.userData.geo = geo;
-  const mid = path[path.length >> 1], e = { type: "route_acces", x: mid.x, z: mid.z, yaw: 0, o: g, on: true, pts: pts.map((p) => ({ x: p.x, z: p.z })), pad, len }; eqs.push(e);
+  const mid = path[path.length >> 1], e = { type: "route_acces", x: mid.x, z: mid.z, yaw: 0, o: g, on: true, pts: pts.map((p) => ({ x: p.x, z: p.z })), pad, len, path }; eqs.push(e);
   clearTrees(); refreshEq(); markPlan(); return e;
 }
+
+
+/* ---------- Bulldozer : un clic démolit ce qu'on touche (remboursé à 50 %) ---------- */
+var bull = false, bullBtn = null;
+function setBull(on) {
+  bull = on; if (bullBtn) bullBtn.classList.toggle("on", on);
+  canvas.style.cursor = on ? "crosshair" : "";
+  if (on) { closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null); toast("🚜 Bulldozer : clique sur ce que tu veux démolir (remontée, piste, bâtiment, arrêt, route d'accès…). Échap ou le bouton pour arrêter."); }
+}
+function dozer(ev) {
+  const targets = [...eqs.map((e) => ({ k: "eq", o: e, g: e.o })), ...lifts.map((l) => ({ k: "lift", o: l, g: l.group })), ...pistes.map((p) => ({ k: "piste", o: p, g: p.group }))].filter((t) => t.g);
+  const hits = pick(ev, targets.map((t) => t.g));
+  for (const h of hits) {
+    let n = h.object, t = null; while (n && !(t = targets.find((x) => x.g === n))) n = n.parent;
+    if (!t) continue;
+    if (t.k === "eq") { const e = t.o; refund(e.type === "route_acces" ? spurCost(e.len) : EQ[e.type].cost, EQ[e.type].label); removeEq(e); toast("🚜 " + EQ[e.type].label + " démoli."); }
+    else if (t.k === "lift") { const l = t.o; refund(liftCost(l.key, l.L), l.name); if (selected === l) select(null); removeLift(l); refreshUI(); toast("🚜 " + l.name + " démolie."); }
+    else { const p = t.o; refund(pisteCost(p.lv, p.len), p.name); removePiste(p); refreshPistes(); toast("🚜 " + p.name + " démolie."); }
+    return;
+  }
+  toast("Rien à démolir ici.");
+}
+(() => {
+  const dm = $("dock-map"); if (!dm || !dm.parentElement) return;
+  bullBtn = dm.cloneNode(true); bullBtn.id = "dock-bull"; bullBtn.title = "Bulldozer";
+  const leaves = [...bullBtn.querySelectorAll("*")].filter((x) => !x.children.length);
+  if (leaves.length >= 2) { leaves[0].textContent = "🚜"; leaves[leaves.length - 1].textContent = "Bulldozer"; } else bullBtn.textContent = "🚜 Bulldozer";
+  bullBtn.onclick = () => setBull(!bull); dm.parentElement.append(bullBtn);
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && bull) setBull(false); });
+})();
+
+/* ---------- App « Ouverture » : ouvrir / fermer les pistes ---------- */
+var ouvBox = null;
+function refreshOuv() {
+  if (!ouvBox) return; ouvBox.replaceChildren();
+  const top = document.createElement("div"); top.className = "prow";
+  for (const [txt, v] of [["✅ Tout ouvrir", false], ["⛔ Tout fermer", true]]) { const b = document.createElement("button"); b.className = "btn"; b.textContent = txt; b.onclick = () => { pistes.forEach((p) => (p.closed = v)); updateEquip(); }; top.append(b); }
+  ouvBox.append(top);
+  if (!pistes.length) { const p = document.createElement("p"); p.className = "empty"; p.textContent = "Aucune piste tracée."; ouvBox.append(p); return; }
+  for (const p of pistes) {
+    const r = document.createElement("div"); r.className = "prow";
+    const n = document.createElement("span"); n.className = "pname"; n.innerHTML = `<span><i style="background:${LEVELS[p.lv].css}"></i>${p.name} · ${Math.round(p.len)} m</span><span>${p.closed ? "⛔ fermée" : "✅ ouverte"} · ${skiers ? skiers.inPiste(p) : 0} skieur(s)</span>`;
+    const b = document.createElement("button"); b.className = "btn mini"; b.textContent = p.closed ? "Ouvrir" : "Fermer";
+    b.onclick = () => { p.closed = !p.closed; toast(`${p.name} ${p.closed ? "fermée : plus de skieurs n'y entrent." : "ouverte."}`); updateEquip(); };
+    r.append(n, b); ouvBox.append(r);
+  }
+}
+(() => {
+  const g = document.querySelector('.app[data-app="gestion"]'), gv = document.querySelector('.t-view[data-view="gestion"]'); if (!g || !gv) return;
+  const a = g.cloneNode(true); a.dataset.app = "ouverture";
+  const leaves = [...a.querySelectorAll("*")].filter((x) => !x.children.length);
+  if (leaves.length >= 2) { leaves[0].textContent = "🚦"; leaves[leaves.length - 1].textContent = "Ouverture"; } else a.textContent = "🚦 Ouverture";
+  a.onclick = () => showView("ouverture"); g.parentElement.append(a);
+  const v = document.createElement("div"); v.className = gv.className; v.dataset.view = "ouverture"; v.classList.add("hidden");
+  const back = gv.querySelector(".t-back")?.cloneNode(true) || Object.assign(document.createElement("button"), { className: "t-back", textContent: "‹ Accueil" });
+  back.onclick = () => showView("home"); const h = document.createElement("h2"); h.textContent = "Ouverture des pistes";
+  ouvBox = document.createElement("div"); v.append(back, h, ouvBox); gv.parentElement.append(v); refreshOuv();
+})();
