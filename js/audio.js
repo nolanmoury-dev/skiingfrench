@@ -56,6 +56,8 @@ export class GameAudio {
       case "crash": this.tone(70, 30, 0.7, "sine", 0.35 * gain); this.burst(500, 0.8, 0.3 * gain, 0.6, "lowpass"); this.tone(420, 160, 0.5, "sawtooth", 0.07 * gain, 0.05); this.burst(3000, 0.4, 0.1 * gain, 2, "highpass"); break;
       case "clack": this.burst(900, 0.05, 0.12 * gain, 3); break;
       case "ski": this.burst(2200, 0.25, 0.08 * gain, 0.5); break;
+      case "shot": this.burst(1800, 0.07, 0.16 * gain, 1.2); this.tone(900, 300, 0.08, "square", 0.04 * gain); break;
+      case "cheer": this.burst(900, 0.9, 0.12 * gain, 0.5); this.burst(1500, 0.6, 0.06 * gain, 0.6); break;
     }
   }
   /* --- musique d'action de l'intro (26 s) : tout est programmé à l'avance sur l'horloge audio --- */
