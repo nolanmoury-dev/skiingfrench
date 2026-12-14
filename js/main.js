@@ -290,8 +290,18 @@ function updatePlan() {
 /* ---------- Vue à pied (touche C) ---------- */
 const player = { x: 0, z: 40, yaw: 0, pitch: 0 };
 const keys = new Set();
+/* touches modifiables (Options du menu) */
+const KB_DEF = { cam: "c", map: "m", tab: ",", skis: "k", con: "e", board: "b", rot: "r", end: "enter", fwd: "z", back: "s", left: "q", right: "d", run: "shift", up: " ", down: "x" };
+const KB_LAB = { cam: "Vue à pied / aérienne", map: "Carte", tab: "Tablette", skis: "Enfiler les skis", con: "Pupitre de commande", board: "Embarquer", rot: "Tourner le bâtiment", end: "Terminer la piste", fwd: "Avancer (bâtons)", back: "Reculer / chasse-neige", left: "Gauche", right: "Droite", run: "Courir / vitesse", up: "Caméra : monter", down: "Caméra : descendre" };
+const KB = { ...KB_DEF }; let rebind = null;
+const keyName = (k) => (k === " " ? "Espace" : k === "shift" ? "Maj" : k === "enter" ? "Entrée" : k.length === 1 ? k.toUpperCase() : k.replace("arrow", "Flèche "));
+const kd = (a) => keys.has(KB[a]);
+const axF = () => (kd("fwd") || keys.has("arrowup") ? 1 : 0) - (kd("back") || keys.has("arrowdown") ? 1 : 0);
+const axR = () => (kd("right") || keys.has("arrowright") ? 1 : 0) - (kd("left") || keys.has("arrowleft") ? 1 : 0);
 let mode = "orbit", playing = false;
 let skis = false, ride = null, consoleOpen = false;
+let bg = false, intro = null;
+let sandbox = false; const sbo = { free: false, nocost: false, safe: false, hold: false, crowd: 1 };
 const vel = { x: 0, z: 0 }, eye = new THREE.Vector3(), fwd = new THREE.Vector3();
 const lock = () => { try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch {} };
 const overlays = [$("tablet"), $("map")];
@@ -314,6 +324,7 @@ function enterFps() {
   canvas.requestPointerLock?.();
 }
 function exitFps() {
+  camera.fov = 55; camera.updateProjectionMatrix(); ski.roll = 0; ski.tuck = 0;
   mode = "orbit"; ride = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false;
   document.exitPointerLock?.();
   const g = height(player.x, player.z);
@@ -322,23 +333,48 @@ function exitFps() {
   camera.position.set(player.x + 35, g + 28, player.z + 35);
 }
 const toggleCam = () => { if (!playing) return; closeAll(); mode === "orbit" ? enterFps() : exitFps(); };
+/* Physique du ski : gravité le long de la pente, carres (la vitesse latérale s'efface),
+   chasse-neige (S), position de recherche de vitesse (Maj), poussée des bâtons (Z) et virages (Q/D ou souris). */
+const ski = { v: 0, roll: 0, tuck: 0, dist: 0 };
+const skiKmh = () => Math.round(Math.hypot(vel.x, vel.z) * 3.6);
 function walk(dt) {
-  const run = keys.has("shift"), sp = skis ? (run ? 9 : 5) : run ? 18 : 7;
-  const f = Math.max(-1, Math.min(1, (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0) + joy.y));
-  const r = Math.max(-1, Math.min(1, (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("q") || keys.has("a") || keys.has("arrowleft") ? 1 : 0) + joy.x));
-  let dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp, dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp;
-  if (skis) {                                      // skis aux pieds : la pente te fait glisser
+  const run = kd("run");
+  const f = Math.max(-1, Math.min(1, axF() + joy.y));
+  const r = Math.max(-1, Math.min(1, axR() + joy.x));
+  let dx, dz, turnLean = 0;
+  if (skis) {
+    const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), lx = Math.cos(player.yaw), lz = -Math.sin(player.yaw);
     const e = 1.5, gx = (height(player.x + e, player.z) - height(player.x - e, player.z)) / (2 * e), gz = (height(player.x, player.z + e) - height(player.x, player.z - e)) / (2 * e);
-    vel.x -= gx * 9 * dt; vel.z -= gz * 9 * dt;
-    const damp = Math.exp(-0.35 * dt); vel.x *= damp; vel.z *= damp;
-    const v = Math.hypot(vel.x, vel.z); if (v > 16) { vel.x *= 16 / v; vel.z *= 16 / v; }
-    dx += vel.x; dz += vel.z;
-  } else vel.x = vel.z = 0;
+    const k = 9.81 / (1 + gx * gx + gz * gz);                       // composante de la gravité le long de la pente
+    vel.x -= gx * k * dt; vel.z -= gz * k * dt;
+    let vf = vel.x * fx + vel.z * fz, vl = vel.x * lx + vel.z * lz;
+    const braking = f < 0, tuck = run && f >= 0 && vf > 3;
+    // virages : Q/D tournent les skis (moins vite quand on va vite)
+    const speed = Math.hypot(vf, vl);
+    if (r) { player.yaw -= r * Math.max(0.55, 1.9 - speed * 0.07) * dt; turnLean = r; }
+    // carres : la vitesse latérale est « avalée » (les skis tiennent), un peu moins en chasse-neige
+    const grip = braking ? 9 : tuck ? 3.2 : 5.5; vl *= Math.exp(-grip * dt);
+    // frottements : neige, chasse-neige, air (moins en recherche de vitesse)
+    vf -= vf * (0.025 + (braking ? 1.6 : 0)) * dt;
+    vf -= Math.sign(vf) * (tuck ? 0.0012 : 0.0042) * vf * vf * dt * (1 + wx.windK * 0);
+    if (f > 0 && vf < 6.5) vf += 3.2 * dt;                         // poussée des bâtons
+    if (Math.abs(vf) < 0.05 && !f && Math.hypot(gx, gz) < 0.04) vf = 0;
+    if (Math.abs(vf) > 38) vf = Math.sign(vf) * 38;
+    vel.x = fx * vf + lx * vl; vel.z = fz * vf + lz * vl;
+    ski.v = Math.hypot(vf, vl);
+    dx = vel.x; dz = vel.z;
+    ski.tuck += ((tuck ? 1 : 0) - ski.tuck) * Math.min(1, dt * 6);
+    // chute : dans le plat, une vitesse latérale trop forte fait un « dérapage » visible, sinon on glisse
+  } else { vel.x = vel.z = 0; ski.tuck *= 0.8; ski.v = 0;
+    const sp = run ? 18 : 7;
+    dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp; dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp; }
   player.x = Math.max(-LIM, Math.min(LIM, player.x + dx * dt));
   player.z = Math.max(-LIM, Math.min(LIM, player.z + dz * dt));
-  const gy = height(player.x, player.z) + 1.7;
+  const eyeH = 1.7 - 0.45 * ski.tuck, gy = height(player.x, player.z) + eyeH;
   camera.position.set(player.x, camera.position.y + (gy - camera.position.y) * Math.min(1, dt * 12), player.z);
-  camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
+  ski.roll += (-turnLean * Math.min(0.12, ski.v * 0.006) - ski.roll) * Math.min(1, dt * 5);
+  camera.rotation.set(player.pitch, player.yaw, ski.roll, "YXZ");
+  const fov = 55 + (skis ? Math.min(14, ski.v * 0.5) : 0); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
 }
 addEventListener("mousemove", (e) => {
   if (mode !== "fps" || document.pointerLockElement !== canvas) return;
@@ -391,7 +427,7 @@ function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; 
 function startEq(type) {
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
   const ghost = mk(type); ghost.visible = false; ghost.traverse((o) => { if (o.isMesh) o.castShadow = false; }); scene.add(ghost);
-  ebuild = { type, ghost, yaw: 0 }; toast(`${EQ[type].label} : clique pour poser · R : tourner · Échap : arrêter.`);
+  ebuild = { type, ghost, yaw: 0 }; toast(`${EQ[type].label} : clic gauche pour poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner.`);
 }
 function refreshEq() {
   const box = $("eq-list"); box.replaceChildren();
@@ -420,6 +456,8 @@ const joy = { x: 0, y: 0 }, hold = { up: 0, dn: 0 };
   const press = (id, key) => { const b = $(id); b.addEventListener("pointerdown", (e) => { hold[key] = 1; try { b.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); }); const up = () => (hold[key] = 0); b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); };
   press("tb-up", "up"); press("tb-dn", "dn");
   $("tb-cam").onclick = toggleCam; $("tb-e").onclick = onE; $("tb-b").onclick = tryBoard; $("tb-k").onclick = toggleSkis;
+  $("bb-r").onclick = () => { if (ebuild) ebuild.yaw += Math.PI / 4; };
+  $("bb-x").onclick = () => { if (ebuild) endEbuild(); else if (pbuild) endPbuild(); else if (build) endBuild(); };
   $("tb-r").onclick = () => { if (ebuild) ebuild.yaw += Math.PI / 4; };
   $("tb-x").onclick = () => { if (ebuild) endEbuild(); else if (pbuild) endPbuild(); else if (build) endBuild(); };
 }
@@ -479,7 +517,7 @@ function startPiste(lv) {
   $("pbar").classList.remove("hidden"); pbarText();
   toast(`Piste ${LEVELS[lv].name} : clique les points du haut vers le bas.`);
 }
-function pbarText() { const n = pbuild.pts.length; $("pbar-t").textContent = `Piste ${LEVELS[pbuild.lv].name} · ${n} point${n > 1 ? "s" : ""} · Entrée : terminer · Échap : annuler`; }
+function pbarText() { const n = pbuild.pts.length; $("pbar-t").textContent = `Piste ${LEVELS[pbuild.lv].name} · ${n} point${n > 1 ? "s" : ""} · ${keyName(KB.end)} : terminer · ou bouton Annuler`; }
 function pline() {
   const P = [...pbuild.pts, ...(pbuild.cur ? [pbuild.cur] : [])]; if (P.length < 2) { pbuild.line.visible = false; return; }
   pbuild.line.geometry.dispose();
@@ -538,7 +576,7 @@ const CROWD = 8;                                                    // chaque sk
 const RUN = { surface: 1.4, belt: 1, chair: 3.2, cabin: 5.6, tram: 9.6, funi: 10.8 };               // € par minute de marche
 function earn(cat, v) { bank.money += v; bank.today[cat] = (bank.today[cat] || 0) + v; }
 function spend(cat, cost, what) {
-  if (settings.cheat) return true;
+  if (settings.cheat || (sandbox && sbo.free)) return true;
   if (bank.money < cost) { audio.sfx("error"); toast(`Pas assez d'argent : ${fmt(cost)} nécessaires, solde ${fmt(bank.money)}.`); return false; }
   earn(cat, -cost); bank.assets += cost; bank.log.unshift(`−${fmt(cost)} · ${what}`); bank.log.length = Math.min(bank.log.length, 14); audio?.sfx("cash"); floatMoney("−" + fmt(cost), "neg"); return true;
 }
@@ -553,19 +591,19 @@ function floatMoney(txt, cls) {
   const chip = $("chip-money"); chip.classList.remove("flash-neg", "flash-pos"); void chip.offsetWidth; chip.classList.add(cls === "neg" ? "flash-neg" : "flash-pos");
 }
 function refund(cost, what) {
-  if (settings.cheat || !cost) return; const v = Math.round((cost * 0.5) / 10) * 10;
+  if (settings.cheat || (sandbox && sbo.free) || !cost) return; const v = Math.round((cost * 0.5) / 10) * 10;
   earn("Remboursements", v); bank.assets = Math.max(0, bank.assets - cost); bank.log.unshift(`+${fmt(v)} · ${what} (revente)`); bank.log.length = Math.min(bank.log.length, 14);
   audio?.sfx("cash"); floatMoney("+" + fmt(v), "pos");
 }
 function runningCosts() {
   let r = 0; for (const l of lifts) if (l.running && !l.emergency && !l.building) r += (RUN[l.T.kind] || 0.8) * (l.speedPct / 100);
   if (season !== "ete") r += 2.8 * eqs.filter((e) => e.type === "canon_a_neige" && e.on).length;
-  if (r) earn("Énergie", -r);
+  if (r && !(sandbox && sbo.nocost)) earn("Énergie", -r);
 }
 function endOfDay() {
   const st = fleet?.stats() || { trucks: 0, groomers: 0, posts: 0 };
   const sal = 270 * st.trucks + 420 * st.groomers + 330 * st.posts, ent = Math.round(bank.assets * 0.0015);
-  if (sal) earn("Salaires", -sal); if (ent) earn("Entretien", -ent);
+  if (sandbox && sbo.nocost) { /* bac à sable : pas de frais */ } else { if (sal) earn("Salaires", -sal); if (ent) earn("Entretien", -ent); }
   let inc = 0, exp = 0; for (const v of Object.values(bank.today)) v >= 0 ? (inc += v) : (exp -= v);
   bank.hist.push({ d: gameDay, inc: Math.round(inc), exp: Math.round(exp) }); if (bank.hist.length > 7) bank.hist.shift(); bank.today = {};
   saveGame("auto", true);
@@ -646,7 +684,7 @@ canvas.addEventListener("pointerup", (e) => {
     const h = pick(e, [terrain])[0]; if (!h) return;
     const sn = snapEq(ebuild.type, h.point.x, h.point.z); if (!sn.ok) { toast(EQ[ebuild.type].snap === "cw" ? "Pose le passage piéton sur la route." : "Pose-le au bord de la route."); return; }
     if (!spend("Constructions", EQ[ebuild.type].cost, EQ[ebuild.type].label)) return;
-    addEq(ebuild.type, sn.x, sn.z, sn.yaw ?? ebuild.yaw, true, true); return;
+    addEq(ebuild.type, sn.x, sn.z, sn.yaw ?? ebuild.yaw, true, true); if (!e.shiftKey) endEbuild(); return;
   }
   if (pbuild) {
     const h = pick(e, [terrain])[0]; if (!h) return;
@@ -734,24 +772,51 @@ const readSlot = (s) => { try { const d = JSON.parse(localStorage.getItem(s === 
 const allSaves = () => ["auto", 1, 2, 3, "old"].map((s) => ({ s, d: readSlot(s) })).filter((x) => x.d && !(x.s === "old" && ["auto", 1, 2, 3].some((k) => readSlot(k))));
 const loadSave = () => allSaves().sort((a, b) => (b.d.at || 0) - (a.d.at || 0))[0]?.d || null;
 let curSlot = 1;
+function deleteSave(s) { try { localStorage.removeItem(s === "old" ? KEY : slotKey(s)); } catch {} $("btn-cont").disabled = !loadSave(); renderSaves(); if (!loadSave()) menuView("main"); }
 function renderSaves() {
   const box = $("saves"); if (!box) return; box.replaceChildren();
   for (const { s, d } of allSaves()) {
+    const wrap = document.createElement("div"); wrap.className = "srow";
     const row = document.createElement("button"); row.className = "btn ghost";
-    row.textContent = `${s === "auto" ? "Sauvegarde auto" : "Emplacement " + d.__slot} · Jour ${(d.day || 0) + 1} · ${Math.round(d.bank?.money ?? 0).toLocaleString("fr-FR")} €${d.at ? " · " + new Date(d.at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}`;
-    row.onclick = () => startGame(d); box.append(row);
+    row.textContent = `${d.sb ? "🧪 " : ""}${s === "auto" ? "Sauvegarde auto" : "Emplacement " + d.__slot} · Jour ${(d.day || 0) + 1} · ${Math.round(d.bank?.money ?? 0).toLocaleString("fr-FR")} €${d.at ? " · " + new Date(d.at).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}`;
+    row.onclick = () => startGame(d);
+    const del = document.createElement("button"); del.className = "btn ghost del"; del.textContent = "🗑"; del.title = "Supprimer ce monde";
+    let t = 0; del.onclick = () => { if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Supprimer ?"; clearTimeout(t); t = setTimeout(() => { del.classList.remove("sure"); del.textContent = "🗑"; }, 3000); } else deleteSave(s); };
+    wrap.append(row, del); box.append(wrap);
   }
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
 }
 $("btn-save").onclick = () => { curSlot = +$("save-slot").value; saveGame(curSlot); renderSaves(); };
 renderSaves();
-$("btn-cont").onclick = () => { const d = loadSave(); if (d) startGame(d); };
+const menuView = (v) => { document.querySelector("#menu .buttons").classList.toggle("hidden", v !== "main"); $("savepanel").classList.toggle("hidden", v !== "save"); $("optpanel").classList.toggle("hidden", v !== "opt"); $("newchoice").classList.add("hidden"); };
+$("btn-cont").onclick = () => { renderSaves(); menuView("save"); };
+$("sp-back").onclick = $("op-back").onclick = () => { stopRebind(); menuView("main"); };
+$("btn-opt").onclick = () => { renderKeys(); menuView("opt"); };
+function stopRebind() { rebind = null; document.querySelectorAll(".keyrow .wait").forEach((b) => b.classList.remove("wait")); }
+function renderKeys() {
+  const box = $("keylist"); box.replaceChildren();
+  for (const a of Object.keys(KB_DEF)) {
+    const row = document.createElement("div"); row.className = "keyrow";
+    const lab = document.createElement("span"); lab.textContent = KB_LAB[a];
+    const b = document.createElement("button"); b.className = "btn mini"; b.textContent = keyName(KB[a]); b.title = "Changer";
+    b.onclick = () => { stopRebind(); rebind = a; b.classList.add("wait"); b.textContent = "Appuie…"; };
+    row.append(lab, b); box.append(row);
+  }
+}
+addEventListener("keydown", (e) => {
+  if (!rebind) return; e.preventDefault(); e.stopImmediatePropagation();
+  const k = e.key.toLowerCase(); if (k === "escape") { stopRebind(); renderKeys(); return; }
+  if (["control", "alt", "meta", "tab"].includes(k)) return;
+  const other = Object.keys(KB).find((x) => x !== rebind && KB[x] === k); if (other) KB[other] = KB[rebind];       // échange si la touche est déjà prise
+  KB[rebind] = k; settings.keys = { ...KB }; saveSettings(); stopRebind(); renderKeys(); toast(`${KB_LAB[Object.keys(KB).find((x) => KB[x] === k)]} : ${keyName(k)}`);
+}, true);
+$("op-reset").onclick = () => { Object.assign(KB, KB_DEF); settings.keys = null; saveSettings(); renderKeys(); };
 $("btn-cont").disabled = !loadSave();
 
 /* ---------- Piéton : skis, pupitre de gare, embarquement ---------- */
@@ -775,7 +840,7 @@ function toggleSkis() {
   if (ride) return toast("Impossible de changer de matériel à bord.");
   if (season === "ete" && !skis) return toast("Pas de neige en été : pas de skis !");
   skis = !skis; vel.x = vel.z = 0;
-  toast(skis ? "Skis chaussés : la pente te fait glisser." : "Skis retirés.");
+  toast(skis ? "Skis chaussés : Z bâtons · Q/D virage · S chasse-neige · Maj position de vitesse." : "Skis retirés.");
 }
 function updateSkis() {
   const seated = ride && ride.l.T.kind === "chair";
@@ -846,7 +911,7 @@ let lastPrompt = "", lastState = "";
 function updatePrompt() {
   let t = "", st = "Vue aérienne";
   if (playing && mode === "fps") {
-    st = ride ? `À bord · ${ride.l.name}` : skis ? "Skis aux pieds" : "À pied";
+    st = ride ? `À bord · ${ride.l.name}` : skis ? `Skis · ${skiKmh()} km/h` : "À pied";
     if (!build && !ride && !consoleOpen && !overlayOpen()) {
       const { con, st: sta } = nearby(), parts = [];
       if (con) parts.push(`${TOUCH ? "🎛 Pupitre" : "E : pupitre de commande"} ${con.name}`);
@@ -861,14 +926,16 @@ function updatePrompt() {
 
 /* ---------- Interface ---------- */
 const menu = $("menu"), hud = $("hud");
-function startGame(data) {
+function startGame(data, kind) {
+  bg = false; if (intro) endIntro(true);
+  sandbox = data ? !!data.sb : kind === "sb"; Object.assign(sbo, { free: false, nocost: false, safe: false, hold: false, crowd: 1 }, (data && data.sb) || {}); sandboxUI();
   curSlot = data?.__slot && data.__slot !== "auto" ? data.__slot : curSlot; $("save-slot").value = curSlot;
   if (data && (data.v || 0) < 3) setTimeout(() => toast("⚠ Ancienne sauvegarde : le terrain, la route et l'économie ont changé. Pose un arrêt de bus pour faire revenir des skieurs."), 1500);
   worldSeed = data?.seed ?? newSeed();
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
   buildWorld(worldSeed); clearLifts(); clearPistes(); clearEq(); skiers?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
-  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data) { if (!settings.tutoDone) setTimeout(() => tuto.start(), 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
+  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
@@ -881,11 +948,13 @@ function startGame(data) {
 }
 function backToMenu() {
   if (mode === "fps") exitFps();
-  closeAll(); endBuild(); select(null); playing = false; $("btn-cont").disabled = !loadSave(); renderSaves();
+  closeAll(); endBuild(); select(null); playing = false; $("btn-cont").disabled = !loadSave(); renderSaves(); menuView("main");
   hud.classList.add("hidden"); menu.classList.remove("hidden"); controls.autoRotate = true;
 }
 const toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-$("btn-new").onclick = () => startGame();
+$("btn-new").onclick = () => $("newchoice").classList.toggle("hidden");
+$("btn-camp").onclick = () => { $("newchoice").classList.add("hidden"); startGame(); };
+$("btn-sand").onclick = () => { $("newchoice").classList.add("hidden"); startGame(null, "sb"); };
 $("btn-menu").onclick = backToMenu;
 $("btn-fs").onclick = $("btn-fs-menu").onclick = toggleFullscreen;
 {
@@ -903,18 +972,19 @@ $("btn-tab").onclick = () => toggle($("tablet"));
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = closeAll));
 
 addEventListener("keydown", (e) => {
+  if (rebind) return;
   if (e.target.closest?.("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }       // on tape dans l'application Appel : pas de raccourcis
   const k = e.key.toLowerCase();
   keys.add(k);
   if (!playing || e.repeat || e.ctrlKey || e.metaKey) return;
-  if (k === "c") toggleCam();
-  else if (k === "m") toggle($("map"));
-  else if (k === ",") toggle($("tablet"));
-  else if (k === "k") toggleSkis();
-  else if (k === "e") onE();
-  else if (k === "b") tryBoard();
-  else if (k === "enter") finishPiste();
-  else if (k === "r" && ebuild) ebuild.yaw += Math.PI / 4;
+  if (k === KB.cam) toggleCam();
+  else if (k === KB.map) toggle($("map"));
+  else if (k === KB.tab) toggle($("tablet"));
+  else if (k === KB.skis) toggleSkis();
+  else if (k === KB.con) onE();
+  else if (k === KB.board) tryBoard();
+  else if (k === KB.end) finishPiste();
+  else if (k === KB.rot && ebuild) ebuild.yaw += Math.PI / 4;
   else if (k === "escape") { if (ebuild) endEbuild(); else if (pbuild) endPbuild(); else if (build) endBuild(); else closeAll(); }
 });
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -987,7 +1057,7 @@ function refreshGestion() {
   $("g-now").textContent = `${DAYS_LONG[wd]}, ${hhmm(gameMin)} · ${od ? `ouvert de ${hhmm(sched.open)} à ${hhmm(sched.close)}` : "fermé aujourd'hui"} · domaine ${openNow() ? "OUVERT" : "FERMÉ"}`;
 }
 $("g-autogroom").onchange = (e) => { sched.autoGroom = e.target.checked; };
-$("fl-groom").onclick = () => { if (!fleet.buildings.some((b) => b.type === "garage")) return toast("Construis d'abord un garage de dameuses."); if (season === "ete") return toast("Pas de neige en été."); const n = fleet.groomAll(); toast(n ? `${n} piste(s) envoyée(s) au damage.` : "Rien à damer."); };
+$("fl-groom").onclick = () => { if (fleet.buildings.some((b) => b.type === "garage") && season !== "ete") tutoGroom = true; if (!fleet.buildings.some((b) => b.type === "garage")) return toast("Construis d'abord un garage de dameuses."); if (season === "ete") return toast("Pas de neige en été."); const n = fleet.groomAll(); toast(n ? `${n} piste(s) envoyée(s) au damage.` : "Rien à damer."); };
 $("g-auto").onchange = (e) => {
   sched.auto = e.target.checked;
   if (sched.auto && lifts.length) { if (openNow()) { startAll(); toast("Automatique activé : le domaine est ouvert, remontées démarrées."); } else { stopAll(); toast("Automatique activé : remontées arrêtées jusqu'à l'ouverture."); } }
@@ -1027,6 +1097,7 @@ function windUI() {
   windLast = lv;
 }
 function windRisk(gm) {
+  if (sandbox && sbo.safe) return;
   const lv = wx.windLevel; if (lv < 2) return; const p = gm / (lv === 3 ? 45 : 500);
   for (const l of lifts) if (l.running && !l.emergency && !l.building && l.T.kind !== "funi" && Math.random() < p) windBreak(l);
 }
@@ -1086,6 +1157,7 @@ function restoTick(gm) {
   const guests = Math.min(80 * n, skiers.count * 0.5); earn("Restauration", (guests / 150) * 14 * CROWD * gm);
 }
 function faultTick(gm) {
+  if (sandbox && sbo.safe) return;
   for (const l of lifts) {
     if (l.building || l.fault) continue;
     if (l.running && !l.emergency && l.v > 0.3) {
@@ -1101,6 +1173,10 @@ const norm = (t) => t.trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u0
 function answer(code) {
   if (code === "ETE") { if (season === "ete") return "Service météo : « Il fait déjà beau, c'est déjà l'été ! »"; setSeason("ete"); return "Service météo : « Compris, l'été arrive ! La neige fond… »"; }
   if (code === "HIVER") { if (season === "hiver") return "Service météo : « Il neige déjà, c'est l'hiver ! »"; setSeason("hiver"); return "Service météo : « Compris, la neige revient ! »"; }
+  if (code === "MIAOU" || code === "WOUFF" || code === "WOUF") {
+    const v = code === "MIAOU" ? 50000 : 500000; earn("Cadeaux", v); floatMoney("+" + fmt(v), "pos"); audio.sfx("cash");
+    return code === "MIAOU" ? "Chat du village : « Miaou ! +50 000 € versés sur ton compte. »" : "Chien de traîneau : « Wouff ! +500 000 € versés sur ton compte. »";
+  }
   if (code === "ALLDOUDOU") {
     if (!traffic.stops.length) return "Office du tourisme : « Aucun arrêt de bus ni parking sur la route : personne ne peut venir ! »";
     const late = skiers.min >= skiers.sched.close - 180;
@@ -1140,6 +1216,7 @@ $("ph-form").onsubmit = (e) => {
 const SET_KEY = "skiingfrench-settings", DEF_ACCENT = "#2f6fb8";
 let settings = { accent: DEF_ACCENT, cheat: false, sound: true, vol: 60, music: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SET_KEY)) || {}); } catch {}
+if (settings.keys) Object.assign(KB, settings.keys);
 const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch {} };
 function applyAccent(hex) {
   settings.accent = hex; const r = document.documentElement.style;
@@ -1178,10 +1255,11 @@ document.addEventListener("click", (e) => { if (e.target.closest?.("button, .app
 
 let lastHelp = "";
 function help() {
-  let t = ebuild ? `Pose : clic = poser · R : tourner · Échap : arrêter` : pbuild ? `Tracé de piste : clic = poser un point (du haut vers le bas) · Entrée : terminer · Échap : annuler` : build ? `Construction : clic pour poser la station · Échap pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
+  let t = ebuild ? `Clic gauche = poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner · ou bouton ✕ Annuler` : pbuild ? `Tracé de piste : clic = poser un point (du haut vers le bas) · Entrée : terminer · boutons Terminer / Annuler` : build ? `Construction : clic pour poser la station · bouton ✕ pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
     ? (ride ? "À bord : souris pour regarder · C : vue aérienne" : consoleOpen ? "Pupitre ouvert : clique sur les boutons · E ou clic sur la scène : fermer" : document.pointerLockElement ? "ZQSD : marcher · Maj : courir · K : skis · E : pupitre · B : embarquer · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
     : "ZQSD : déplacer la caméra · Espace / X : monter / descendre · Maj : accélérer · Clic gauche : tourner · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (TOUCH && !(ebuild || pbuild || build)) t = "";
+  { const bb = !!(ebuild || build) && !TOUCH; $("bbar").classList.toggle("hidden", !bb); $("bb-r").classList.toggle("hidden", !ebuild); }
   if (t !== lastHelp) { $("help").textContent = t; lastHelp = t; }
   $("help").classList.toggle("hidden", !t);
 }
@@ -1210,22 +1288,23 @@ let uiT = 0, simT = 0;
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1);
+  if (intro) introStep(dt);
   if (mode === "fps") { if (ride) rideStep(dt); else if (!overlayOpen()) walk(dt); updateSkis(); }
   else {
     if (playing && !overlayOpen()) {
-      const f = Math.max(-1, Math.min(1, (keys.has("z") || keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0) + joy.y));
-      const r = Math.max(-1, Math.min(1, (keys.has("d") || keys.has("arrowright") ? 1 : 0) - (keys.has("q") || keys.has("a") || keys.has("arrowleft") ? 1 : 0) + joy.x));
-      const u = (keys.has(" ") ? 1 : 0) - (keys.has("x") ? 1 : 0) + hold.up - hold.dn;
+      const f = Math.max(-1, Math.min(1, axF() + joy.y));
+      const r = Math.max(-1, Math.min(1, axR() + joy.x));
+      const u = (kd("up") ? 1 : 0) - (kd("down") ? 1 : 0) + hold.up - hold.dn;
       if (f || r || u) {
         camera.getWorldDirection(dirV); dirV.y = 0; dirV.normalize();
-        const sp = Math.max(30, camera.position.distanceTo(controls.target) * 0.7) * (keys.has("shift") ? 3 : 1) * dt;
+        const sp = Math.max(30, camera.position.distanceTo(controls.target) * 0.7) * (kd("run") ? 3 : 1) * dt;
         const mx = (dirV.x * f - dirV.z * r) * sp, my = u * sp, mz = (dirV.z * f + dirV.x * r) * sp;
         const t = controls.target;
         const cx = Math.max(-LIM, Math.min(LIM, t.x + mx)) - t.x, cz = Math.max(-LIM, Math.min(LIM, t.z + mz)) - t.z;
         camera.position.add({ x: cx, y: my, z: cz }); t.add({ x: cx, y: my, z: cz });
       }
     }
-    controls.update();
+    if (!intro) controls.update();
     const g = height(camera.position.x, camera.position.z) + 6;
     if (camera.position.y < g) camera.position.y = g;
   }
@@ -1235,7 +1314,7 @@ renderer.setAnimationLoop(() => {
   if (playing) {
     wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
     if (Math.abs(wx.dark - wxApplied) > 0.01) { wxApplied = wx.dark; applyLight(); }
-    skiers.wmul = wx.crowd; skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
+    skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
   }
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
   {                                                    // la vitesse du temps accélère tout : remontées, hangars, skieurs, véhicules
@@ -1243,7 +1322,7 @@ renderer.setAnimationLoop(() => {
     if (playing) { fleet.now = nowMin(); workTick(); }
     for (let i = 0; i < sub; i++) {
       simT += sdt; lifts.forEach((l) => { if (l.building) l.running = false; l.update(sdt, simT); });
-      if (playing) { fleet.update(sdt); skiers.stopMode = traffic.stops.length > 0; skiers.stopCap = traffic.capacity; traffic.update(sdt, gameMin); skiers.update(sdt, gameMin); }
+      if (playing || bg) { fleet.update(sdt); skiers.stopMode = traffic.stops.length > 0; skiers.stopCap = traffic.capacity; traffic.update(sdt, gameMin); skiers.update(sdt, gameMin); }
     }
   }
   if (playing) {
@@ -1290,6 +1369,16 @@ const appGet = (app, text, final) => {                     // chemin guidé : ta
 const scrolled = new WeakSet(), btn = (el, text) => { if (el && !scrolled.has(el)) { scrolled.add(el); el.scrollIntoView?.({ block: "center" }); } return { el, text }; };
 const canvasHole = (pt, text) => () => (tabletOpen() ? { el: document.querySelector("#tablet [data-close]"), text: "Ferme la tablette pour poser ça sur la montagne." } : { rect: holeAt(pt()), text });
 const eqBtn = (e) => [...$("eq-build").children].find((b) => b.textContent.startsWith(e));
+let tutoGift = false, tutoGroom = false;
+const has = (t) => !!fleet?.buildings.some((q) => q.type === t);
+function eqTuto(type, emoji, label, ptFn, pick) {
+  const ok = () => has(type);
+  return [
+    { ok: () => ok() || (tabletOpen() && curView() === "eq") || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Équipements.") },
+    { ok: () => ok() || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Équipements.", () => btn(eqBtn(emoji), pick)) },
+    { enter: tutoCam, requires: () => ok() || ebuild?.type === type, ok, get: canvasHole(() => ptFn(tutoPts().M), `Clique ici pour poser : ${label}.`) },
+  ];
+}
 const tutoSteps = [
   { info: "C'est parti", get: () => ({ text: "Bienvenue à SkiingFrench ! Je te guide pour ouvrir ta station : un arrêt de bus, une remontée, une piste, puis on démarre. Tout sera assombri sauf l'endroit où cliquer." }) },
   { ok: () => tabletOpen() || ebuild || build || pbuild || traffic.stops.length, get: () => ({ el: $("btn-tab"), text: "Ouvre la tablette de gestion (bouton « Tablette » ou touche , )." }) },
@@ -1310,7 +1399,81 @@ const tutoSteps = [
   { enter: tutoCam, requires: () => lifts.length, ok: () => selected || lifts.some((l) => l.running), get: canvasHole(() => tutoPts().A, "Clique sur la gare du bas de ta remontée : son pupitre s'ouvre.") },
   { requires: () => lifts.length, ok: () => lifts.some((l) => l.running),
     get: () => { const b = $("lp-start"); return b.getBoundingClientRect().width > 0 && !tabletOpen() ? { el: b, text: "Appuie sur « Démarrer » : la remontée tourne et les skieurs arrivent en bus." } : canvasHole(() => tutoPts().A, "Reclique sur la gare du bas pour rouvrir le pupitre.")(); } },
+  /* — suite : dameuses, secouristes, camions — */
+  { info: "Compris", enter: () => { if (!tutoGift) { tutoGift = true; earn("Cadeau du tuto", 100000); floatMoney("+" + fmt(100000), "pos"); audio.sfx("cash"); } },
+    get: () => ({ text: "Un skieur râle : « Cette piste n'est pas damée, personne n'y va ! » Il te faut un garage avec des dameuses. Je t'offre 100 000 € pour équiper ta station." }) },
+  ...eqTuto("garage", "🚜", "Garage de dameuses", (M) => ({ x: M.x + 80, z: M.z - 30 }), "Choisis « Garage de dameuses » : les dameuses y sont rangées."),
+  { requires: () => has("garage"), ok: () => tutoGroom, get: () => appGet("flotte", "Ouvre l'app Flotte et secours.", () => btn($("fl-groom"), "Clique « Damer toutes les pistes » : les dameuses sortent et damment.")) },
+  { info: "Compris", get: () => ({ text: "Oups, un skieur vient de tomber : il est blessé ! Sans secours, il reste couché et tu paies une amende. Il te faut un poste de secours : une motoneige et 2 secouristes." }) },
+  ...eqTuto("poste", "🚑", "Poste de secours", (M) => ({ x: M.x + 80, z: M.z + 50 }), "Choisis « Poste de secours »."),
+  { info: "Compris", get: () => ({ text: "Dernier bâtiment : l'entrepôt. Ses camions partent sur chaque chantier (remontées) : sans lui, tout se construit d'un coup, mais sans les travaux en animation." }) },
+  ...eqTuto("entrepot", "🚚", "Entrepôt à camions", (M) => ({ x: M.x - 95, z: M.z + 20 }), "Choisis « Entrepôt à camions »."),
   { info: "Terminer", get: () => ({ text: "Bravo, ta station ouvre ! Tablette → Objectifs te donne la suite (restaurant, pistes de nuit…), avec des récompenses. Surveille aussi le vent : en vigilance orange ou rouge, arrête les remontées." }) },
 ];
 const tuto = new Tuto(tutoSteps, (skipped) => { settings.tutoDone = true; saveSettings(); if (!skipped) { toast("🎓 Tutoriel terminé !"); audio.sfx("cash"); } });
-$("btn-tuto").onclick = () => { if (!playing) return; closeAll(); endBuild(); endPbuild(); endEbuild(); select(null); tp = null; tuto.start(); };
+$("btn-tuto").onclick = () => { if (!playing) return; closeAll(); endBuild(); endPbuild(); endEbuild(); select(null); tp = null; tutoGift = tutoGroom = false; tuto.start(); };
+
+/* ---------- Bac à sable : app de la tablette ---------- */
+function sandboxUI() {
+  wx.free = sandbox;
+  $("app-bac").classList.toggle("hidden", !sandbox); $("t-sand").classList.toggle("hidden", !sandbox);
+  $("bo-free").checked = sbo.free; $("bo-nocost").checked = sbo.nocost; $("bo-safe").checked = sbo.safe; $("bo-hold").checked = sbo.hold;
+  document.querySelectorAll("#bo-crowd [data-bk]").forEach((b) => b.classList.toggle("on", +b.dataset.bk === sbo.crowd));
+}
+const BIG = 1e7;
+document.querySelectorAll("[data-bm]").forEach((b) => (b.onclick = () => { if (!sandbox) return; const v = +b.dataset.bm; if (v < 0) { bank.money = 0; toast("Solde remis à 0."); } else { earn("Bac à sable", v); floatMoney("+" + fmt(v), "pos"); audio.sfx("cash"); } finUI(true); }));
+$("bo-free").onchange = (e) => (sbo.free = e.target.checked);
+$("bo-nocost").onchange = (e) => (sbo.nocost = e.target.checked);
+$("bo-safe").onchange = (e) => (sbo.safe = e.target.checked);
+document.querySelectorAll("#bo-wx [data-w]").forEach((b) => (b.onclick = () => { if (!sandbox) return; wx.set(b.dataset.w, nowMin() + (sbo.hold ? BIG : 240)); weatherUI(); toast("Météo : " + KINDS[b.dataset.w].label.toLowerCase()); }));
+$("bo-hold").onchange = (e) => { sbo.hold = e.target.checked; wx.until = sbo.hold ? nowMin() + BIG : nowMin() + 120; };
+$("bo-season").onclick = () => { if (!sandbox) return; setSeason(season === "ete" ? "hiver" : "ete"); toast(season === "ete" ? "Passage à l'été." : "Passage à l'hiver."); };
+document.querySelectorAll("[data-bc]").forEach((b) => (b.onclick = () => { if (!sandbox || !playing) return; const n = +b.dataset.bc; if (traffic.stops.length) { skiers.addExtra(n); toast(`+${n} clients en route.`); } else { skiers.force(n); toast(`+${n} clients arrivés au village.`); } }));
+$("bo-empty").onclick = () => { skiers.clear(); toast("Domaine vidé."); };
+document.querySelectorAll("#bo-crowd [data-bk]").forEach((b) => (b.onclick = () => { sbo.crowd = +b.dataset.bk; sandboxUI(); toast("Affluence ×" + sbo.crowd); }));
+$("bo-hour").onclick = () => { advance(60); toast("+1 heure : " + hhmm(gameMin)); };
+$("bo-day").onclick = () => { advance(1440 - gameMin + 8 * 60); toast(`Jour suivant : ${hhmm(gameMin)}.`); };
+$("bo-start").onclick = () => toast(lifts.length ? `${startAll()} remontée(s) démarrée(s).` : "Aucune remontée construite.");
+$("bo-stop").onclick = () => { stopAll(); toast("Toutes les remontées sont à l'arrêt."); };
+$("bo-fix").onclick = () => { for (const l of lifts) { l.fault = null; l.emergency = false; l.wear = 0; l.windBroke = false; } refreshUI(); toast("Toutes les remontées sont réparées."); };
+
+/* ---------- Intro cinématique : survol de la station au lancement ---------- */
+function startDemo() {
+  bg = true; gameDay = 0; gameMin = 10 * 60 + 30; season = "hiver"; seasonGoal = seasonT = 0; setSeason("hiver", true);
+  clearLifts(); clearPistes(); clearEq(); skiers.clear();
+  const r = road.near(0, 20), R = { x: r.px, z: r.pz }, A = { x: R.x + 10, z: R.z + 75 }, B = { x: A.x + 95, z: A.z + 190 }, M = { x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 };
+  const sn = snapEq("arret_bus", R.x, R.z); addEq("arret_bus", sn.x, sn.z, sn.yaw ?? 0, true);
+  addPiste(0, [{ x: B.x - 22, z: B.z - 10 }, { x: M.x - 22, z: M.z }, { x: A.x - 22, z: A.z + 6 }]);
+  addPiste(1, [{ x: B.x + 24, z: B.z - 8 }, { x: M.x + 30, z: M.z }, { x: A.x + 26, z: A.z + 8 }]);
+  addLift("ts4", A, B, true, 100); refreshPistes?.();
+  skiers.force(70); demoPts = { A, B };
+}
+let demoPts = null;
+const introEl = $("intro"), introCap = $("intro-cap");
+const INTRO_T = 26, INTRO_CAPS = [[0.8, 5.5, "SkiingFrench", "Resort Management"], [6.5, 11.5, "Construis tes remontées", "télésièges, télécabines, funiculaires…"], [12.5, 17.5, "Gère tes pistes et tes skieurs", "damage, secours, restaurants, économie"], [18.5, 23, "Affronte la météo", "neige, brouillard, vent… la montagne décide"]];
+function startIntro() {
+  if (!demoPts || intro) return;
+  const { A, B } = demoPts, L = Math.hypot(B.x - A.x, B.z - A.z), d = { x: (B.x - A.x) / L, z: (B.z - A.z) / L }, n = { x: -d.z, z: d.x };
+  const P = (s, q, y) => new THREE.Vector3(A.x + d.x * s + n.x * q, height(A.x + d.x * s + n.x * q, A.z + d.z * s + n.z * q) + y, A.z + d.z * s + n.z * q);
+  const cam = [P(-190, -190, 100), P(-50, -80, 50), P(15, -16, 14), P(110, -12, 15), P(L - 25, -22, 28), P(L + 70, -120, 95), P(L * 0.5, -240, 150)];
+  const look = [P(60, 0, 0), P(40, 0, 10), P(90, 0, 12), P(175, 0, 14), P(L, 0, 8), P(L * 0.5, -20, 0), P(L * 0.5, 0, 0)];
+  intro = { t: 0, cp: new THREE.CatmullRomCurve3(cam, false, "centripetal"), lp: new THREE.CatmullRomCurve3(look, false, "centripetal"), cap: -1 };
+  menu.classList.add("hidden"); introEl.classList.remove("hidden"); introEl.classList.add("on"); controls.enabled = false; controls.autoRotate = false;
+}
+function introStep(dt) {
+  intro.t += dt; const u = Math.min(1, intro.t / INTRO_T), e = u * u * (3 - 2 * u) * 0.35 + u * 0.65;   // départ et arrivée doux
+  camera.position.copy(intro.cp.getPoint(e)); controls.target.copy(intro.lp.getPoint(e));
+  camera.position.y = Math.max(camera.position.y, height(camera.position.x, camera.position.z) + 5);
+  camera.lookAt(controls.target);
+  const ci = INTRO_CAPS.findIndex(([a, b]) => intro.t >= a && intro.t < b);
+  if (ci !== intro.cap) { intro.cap = ci; introCap.classList.remove("show"); if (ci >= 0) { setTimeout(() => { if (intro?.cap === ci) { introCap.innerHTML = `<b>${INTRO_CAPS[ci][2]}</b><span>${INTRO_CAPS[ci][3]}</span>`; introCap.classList.add("show"); } }, 350); } }
+  introEl.style.setProperty("--fade", intro.t > INTRO_T - 1.2 ? String((intro.t - (INTRO_T - 1.2)) / 1.2) : intro.t < 0.8 ? String(1 - intro.t / 0.8) : "0");
+  if (intro.t >= INTRO_T) endIntro();
+}
+function endIntro(quick) {
+  if (!intro) return; intro = null; introEl.classList.remove("on"); introEl.classList.add("hidden"); introCap.classList.remove("show");
+  if (!quick) { menu.classList.remove("hidden"); controls.enabled = true; controls.autoRotate = true; controls.target.set(demoPts ? (demoPts.A.x + demoPts.B.x) / 2 : 0, 10, demoPts ? (demoPts.A.z + demoPts.B.z) / 2 : 0); camera.position.set(controls.target.x - 150, 90, controls.target.z - 200); }
+}
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { if (intro && intro.t > 0.4) endIntro(); }, true);
+$("btn-intro").onclick = () => { startDemo(); startIntro(); };
+startDemo(); startIntro();
