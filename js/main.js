@@ -48,7 +48,7 @@ function heightRaw(x, z) {
   let r = 0, s = 0, a = 1, f = 0.0055;
   for (let i = 0; i < 4; i++) { const n = noise(X * f, Z * f); r += a * (1 - Math.abs(n * 2 - 1)); s += a * n; a *= 0.5; f *= 2.1; }
   let peaks = (r * 0.45 + s * 0.55) * 80 - 20;                // montagne plus haute, façonnée en paliers : monter, plat, monter, plat…
-  { const T = 16, q = peaks / T, fl = Math.floor(q); peaks = peaks * 0.35 + (fl + smooth(0.45, 1, q - fl)) * T * 0.65; }
+  { const T = 22, q = peaks / T, fl = Math.floor(q); peaks = peaks * 0.82 + (fl + smooth(0.3, 1, q - fl)) * T * 0.18; peaks = peaks * 1.18; }   // pentes continues, raides par endroits, très peu de plats
   const valley = 1.5 + noise(x * 0.03, z * 0.03) * 1.5;      // village : fond de vallée presque plat
   return valley + (peaks - valley) * smooth(45, 220, Math.hypot(x, z));
 }
@@ -182,7 +182,7 @@ function buildWorld(seed) {
   trees = new THREE.InstancedMesh(treeGeo, treeMat, 2600);
   trees.castShadow = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  treePts = [];
+  treePts = []; felled = new Set();
   let ra = seed >>> 0;
   const rnd = () => { ra = (ra + 0x6d2b79f5) >>> 0; let t = ra; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   for (let t = 0; t < 24000 && treePts.length < 2600; t++) {
@@ -390,6 +390,7 @@ const EQ = {
   entrepot: { label: "🚚 Entrepôt à camions", cost: 30000 }, garage: { label: "🚜 Garage de dameuses", cost: 45000 }, poste: { label: "🚑 Poste de secours", cost: 20000 },
   arret_bus: { label: "🚏 Arrêt de bus (25 skieurs/bus)", cost: 6000, snap: "stop" }, gare_routiere: { label: "🚌 Gare routière (80/bus)", cost: 35000, snap: "stop" }, parking: { label: "🅿️ Parking (60 places)", cost: 25000, snap: "stop" },
   restaurant: { label: "🍽️ Restaurant d'altitude (80 couverts)", cost: 40000 }, passage_pieton: { label: "🚸 Passage piéton", cost: 1500, snap: "cw" }, plan_pistes: { label: "🗺️ Plan des pistes (panneau)", cost: 400 },
+  route_acces: { label: "🛣️ Route d'accès (18 €/m)", cost: 0 },
 };
 const mk = (t) => (isBuilding(t) ? makeBuilding(t) : isStop(t) ? makeStop(t) : t === "passage_pieton" ? makeCrosswalk(road.W) : t === "plan_pistes" ? makePlanSign() : t === "restaurant" ? makeRestaurant() : makeProp(t));
 /* route : les arrêts se collent au bord de la route, face à elle ; le passage piéton se pose sur la chaussée */
@@ -401,7 +402,8 @@ function snapEq(type, x, z) {
   return { x: r.px + r.nx * sg * off, z: r.pz + r.nz * sg * off, yaw: Math.atan2(-r.nx * sg, -r.nz * sg), ok: r.d < 90 };
 }
 let eqs = [], ebuild = null;
-function addEq(type, x, z, yaw = 0, on = true, user = false) {
+function addEq(type, x, z, yaw = 0, on = true, user = false, pts = null) {
+  if (type === "route_acces") return addSpur(pts || []);
   const o = mk(type); o.position.set(x, height(x, z), z); o.rotation.y = yaw; scene.add(o);
   const e = { type, x, z, yaw, o, on: on !== false && on !== 0 }; eqs.push(e);
   if (isBuilding(type)) { fleet?.addBuilding(e); if (user) fleet?.job(x, z); }
@@ -412,8 +414,8 @@ function addEq(type, x, z, yaw = 0, on = true, user = false) {
   else if (fx) { if (type === "lampadaire_piste_ski") { fx.addLamp(e); fx.setNight(nightT); } else fx.addCannon(e); }
   refreshEq(); updateEquip(); return e;
 }
-function removeEq(e) { if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant") height.unlevel(e.pad); else fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
-function clearEq() { fleet?.reset(); traffic?.clear(); eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) traffic.removeStop(e); else if (e.cw) road?.removeCrosswalk(e.cw); else fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
+function removeEq(e) { if (e.type === "route_acces") { height.unlevel(e.pad); e.o.userData.geo?.dispose(); setTimeout(clearTrees, 0); } if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant") height.unlevel(e.pad); else if (e.type !== "route_acces") fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
+function clearEq() { fleet?.reset(); traffic?.clear(); eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) traffic.removeStop(e); else if (e.cw) road?.removeCrosswalk(e.cw); else if (e.type !== "route_acces") fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
 /* Effets de jeu : une piste éclairée reste skiable la nuit ; les canons en marche près d'une piste attirent plus de monde */
 function updateEquip() {
   if (!skiers) return;
@@ -425,6 +427,7 @@ function updateEquip() {
 }
 function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; } }
 function startEq(type) {
+  if (type === "route_acces") return startRoad();
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
   const ghost = mk(type); ghost.visible = false; ghost.traverse((o) => { if (o.isMesh) o.castShadow = false; }); scene.add(ghost);
   ebuild = { type, ghost, yaw: 0 }; toast(`${EQ[type].label} : clic gauche pour poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner.`);
@@ -434,9 +437,9 @@ function refreshEq() {
   if (!eqs.length) box.innerHTML = '<p class="empty">Aucun équipement posé.</p>';
   for (const e of eqs) {
     const r = document.createElement("div"); r.className = "prow";
-    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${EQ[e.type].label}${isBuilding(e.type) ? "" : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
+    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${EQ[e.type].label}${isBuilding(e.type) || e.type === "route_acces" ? (e.len ? " · " + Math.round(e.len) + " m" : "") : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
     b.onclick = () => { closeAll(); if (mode === "orbit") { controls.target.set(e.x, height(e.x, e.z), e.z); camera.position.set(e.x + 25, height(e.x, e.z) + 18, e.z + 25); } };
-    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => { refund(EQ[e.type].cost, EQ[e.type].label); removeEq(e); };
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => { refund(e.type === "route_acces" ? spurCost(e.len) : EQ[e.type].cost, EQ[e.type].label); removeEq(e); };
     if (e.type === "canon_a_neige") { const t = document.createElement("button"); t.className = "btn mini"; t.textContent = e.on ? "Arrêter" : "Lancer"; t.onclick = () => { e.on = !e.on; refreshEq(); updateEquip(); }; r.append(b, t, d); } else r.append(b, d);
     box.append(r);
   }
@@ -487,6 +490,12 @@ function touchUI(nearCon, nearSta) {                      // montre seulement le
 let pistes = [], pbuild = null;
 const pcount = [0, 0, 0, 0];
 const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _tp = new THREE.Vector3();
+let felled = new Set();
+/* un pylône qui tombe écrase les sapins sur sa trajectoire */
+function fellTrees(x, z, dx, dz) {
+  let n = 0; treePts.forEach(([tx, tz], i) => { const rx = tx - x, rz = tz - z, along = rx * dx + rz * dz, side = Math.abs(rx * -dz + rz * dx); if ((Math.hypot(rx, rz) < 5 && along > -4) || (along > 0 && along < 18 && side < 4)) { felled.add(i); n++; } });
+  if (n) { clearTrees(); fleet?.puff?.(x + dx * 8, height(x, z) + 1, z + dz * 8, 0, 2, 0, 12); }
+}
 function clearTrees() {                                  // sapins : à la bonne hauteur, enlevés sur les pistes et les plates-formes
   if (!trees) return;
   const arr = trees.instanceMatrix.array;
@@ -494,7 +503,7 @@ function clearTrees() {                                  // sapins : à la bonne
   treePts.forEach(([x, z, k], i) => {
     _tm.compose(_tp.set(x, height(x, z), z), _tq, _ts.set(k, k, k)); _tm.toArray(arr, i * 16);
     const onPad = pads.some((p) => { if (p.pts) return false; const dx = x - p.x, dz = z - p.z; return Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3; });
-    if (onPad || (road && road.near(x, z).d < 10) || pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
+    if (felled.has(i) || onPad || (road && road.near(x, z).d < 10) || pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
   });
   trees.instanceMatrix.needsUpdate = true;
 }
@@ -517,7 +526,7 @@ function startPiste(lv) {
   $("pbar").classList.remove("hidden"); pbarText();
   toast(`Piste ${LEVELS[lv].name} : clique les points du haut vers le bas.`);
 }
-function pbarText() { const n = pbuild.pts.length; $("pbar-t").textContent = `Piste ${LEVELS[pbuild.lv].name} · ${n} point${n > 1 ? "s" : ""} · ${keyName(KB.end)} : terminer · ou bouton Annuler`; }
+function pbarText() { const n = pbuild.pts.length; if (pbuild.kind === "road") { $("pbar-t").textContent = `Route d'accès · ${n} point${n > 1 ? "s" : ""} · ${Math.round(plenOf(pbuild.pts))} m · ${fmt(spurCost(plenOf(pbuild.pts)))} · ${keyName(KB.end)} : terminer · ou bouton Annuler`; return; } $("pbar-t").textContent = `Piste ${LEVELS[pbuild.lv].name} · ${n} point${n > 1 ? "s" : ""} · ${keyName(KB.end)} : terminer · ou bouton Annuler`; }
 function pline() {
   const P = [...pbuild.pts, ...(pbuild.cur ? [pbuild.cur] : [])]; if (P.length < 2) { pbuild.line.visible = false; return; }
   pbuild.line.geometry.dispose();
@@ -526,6 +535,7 @@ function pline() {
 }
 function finishPiste() {
   if (!pbuild) return;
+  if (pbuild.kind === "road") return finishRoad();
   const pts = pbuild.pts, lv = pbuild.lv;
   if (pts.length < 2 || Math.hypot(pts[0].x - pts.at(-1).x, pts[0].z - pts.at(-1).z) < 40) { toast("Il faut au moins 2 points, et une piste d'au moins 40 m."); return; }
   const plen = pts.reduce((s, q, i) => s + (i ? Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) : 0), 0);
@@ -625,8 +635,11 @@ function finUI(force) {
 $("fin-price").oninput = (e) => { bank.price = +e.target.value; skiers.price = bank.price; finUI(true); };
 function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0) {
   counters[key] = (counters[key] || 0) + 1;
+  const T0 = TYPES[key], ddx = b.x - a.x, ddz = b.z - a.z, LL = Math.hypot(ddx, ddz) || 1, yaw0 = Math.atan2(ddx / LL, ddz / LL);   // gares de départ et d'arrivée : le terrain est aplani dessous
+  const dim = T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
+  const pads0 = [a, b].map((p) => height.level(p.x, p.z, yaw0, dim[0], dim[1], undefined, 16));
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
-  l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
+  l.pads = pads0; clearTrees(); l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
   if (bd > 0) startWork(l, bd);
   markPlan(); return l;
 }
@@ -640,9 +653,10 @@ function startWork(l, minutes) {
 }
 function liftProgress(l) { return l.building ? Math.max(0, Math.min(1, 1 - (l.buildEnd - nowMin()) / l.buildTotal)) : 1; }
 function workTick() {
+  for (const l of lifts) if (l.repairing && nowMin() >= l.repairEnd) { repairDone(l); toast(`✅ ${l.name} est réparée : tu peux la redémarrer.`); lastSig = ""; refreshUI(); }
   for (const l of lifts) if (l.building && nowMin() >= l.buildEnd) { l.building = false; l.group.visible = true; toast(`🏗 ${l.name} est terminée : tu peux la démarrer.`); lastSig = ""; refreshUI(); }
 }
-function removeLift(l) { markPlan(); height.unlevel(l.pad); scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
+function removeLift(l) { markPlan(); (l.pads || []).forEach((p) => height.unlevel(p)); setTimeout(clearTrees, 0); scene.remove(l.group); l.dispose(); lifts = lifts.filter((x) => x !== l); }
 function clearLifts() { ride = null; consoleOpen = false; $("liftpanel").classList.remove("console"); [...lifts].forEach(removeLift); selected = null; nextId = 1; for (const k in counters) delete counters[k]; $("liftpanel").classList.add("hidden"); }
 function select(l) {
   if (selected) selected.selected = false;
@@ -730,7 +744,8 @@ function refreshUI() {
   $("lp-len").textContent = Math.round(l.L) + " m";
   $("lp-speed").textContent = `${(T.speed * l.v).toFixed(1)} m/s (max ${T.speed})`;
   $("lp-reset").classList.toggle("hidden", !l.emergency);
-  $("lp-reset").textContent = l.fault ? `🔧 Réparer (${fmt(repairCost(l))})` : "Réarmer la remontée";
+  $("lp-reset").disabled = !!l.repairing;
+  $("lp-reset").textContent = l.repairing ? `🚚 Réparation en cours (${Math.max(1, Math.round(l.repairEnd - nowMin()))} min)` : l.fault ? `🔧 Réparer (${fmt(repairCost(l))})` : "Réarmer la remontée";
   $("lp-rev").textContent = `🔧 Révision (${fmt(revCost(l))})`; $("lp-wear").textContent = `Usure : ${Math.min(100, Math.round((l.wear || 0) / 12))} %` + (l.fault ? ` · Panne : ${l.fault}` : "");
   const run = l.running && !l.emergency;
   $("led-run").classList.toggle("on", run); $("led-stop").classList.toggle("on", !run && !l.emergency); $("led-emerg").classList.toggle("on", l.emergency);
@@ -751,7 +766,22 @@ setInterval(refreshUI, 250);
 $("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
-$("lp-reset").onclick = () => { const l = selected; if (!l) return; if (l.fault) { if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); } l.emergency = false; l.running = false; };
+function repairDone(l) { l.repairing = false; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); l.emergency = false; l.running = false; }
+function repairSite(l) {                                 // le chantier : au pylône tombé, sinon à la gare de départ
+  const p = l.brk?.pg?.position; return p ? { x: p.x, z: p.z } : { x: l.A.x, z: l.A.z };
+}
+$("lp-reset").onclick = () => {
+  const l = selected; if (!l || l.repairing) return;
+  if (l.fault) {
+    const hasDepot = fleet.buildings.some((b) => b.type === "entrepot");
+    if (!spend("Réparations", repairCost(l), "Réparation " + l.name)) return;
+    if (!hasDepot) { repairDone(l); toast(`🔧 ${l.name} réparée (sans entrepôt : réparation express, bien plus chère en vrai !).`); return; }
+    const mins = l.windBroke ? 240 : 75, p = repairSite(l); l.repairing = true; l.repairEnd = nowMin() + mins;
+    fleet.job(p.x, p.z, { until: l.repairEnd, name: "RÉPARATION" }); if (l.windBroke) fleet.job(p.x + 14, p.z + 10, { until: l.repairEnd, name: "RÉPARATION" });
+    toast(`🚚 Les camions partent réparer ${l.name} (${Math.round(mins / 60 * 10) / 10} h).`); return;
+  }
+  l.emergency = false; l.running = false;
+};
 $("lp-rev").onclick = () => { const l = selected; if (!l) return; if (l.running && !l.emergency) return toast("Arrête la remontée avant la révision."); if (!spend("Réparations", revCost(l), "Révision " + l.name)) return; l.wear = 0; toast("Révision terminée : usure remise à zéro."); refreshUI(); };
 $("lp-range").oninput = (e) => { if (selected) selected.speedPct = +e.target.value; };
 const hallMode = (m) => { const l = selected; if (!l?.hall) return; if (l.mode === "off" && !(l.running && !l.emergency)) toast("Démarre la remontée : le câble tourne et les véhicules rentrent (ou sortent) un par un."); l.setMode(m); refreshUI(); };
@@ -787,7 +817,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => p.toJSON()), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -940,7 +970,7 @@ function startGame(data, kind) {
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
   for (const j of data?.pistes || []) addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z })));
-  for (const [t, x, z, y, on] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on);
+  for (const [t, x, z, y, on, pp] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null);
   refreshPistes(); refreshUI();
   menu.classList.add("hidden"); hud.classList.remove("hidden");
   playing = true; mode = "orbit"; controls.enabled = true; controls.autoRotate = false;
@@ -1098,7 +1128,7 @@ function windUI() {
 }
 function windRisk(gm) {
   if (sandbox && sbo.safe) return;
-  const lv = wx.windLevel; if (lv < 2) return; const p = gm / (lv === 3 ? 45 : 500);
+  const lv = wx.windLevel; if (lv < 2) return; const p = gm / (lv === 3 ? 700 : 5000);
   for (const l of lifts) if (l.running && !l.emergency && !l.building && l.T.kind !== "funi" && Math.random() < p) windBreak(l);
 }
 function windBreak(l) {
@@ -1162,7 +1192,7 @@ function faultTick(gm) {
     if (l.building || l.fault) continue;
     if (l.running && !l.emergency && l.v > 0.3) {
       l.wear = (l.wear || 0) + gm;
-      if (Math.random() < (gm / 1500) * (1 + l.wear / 600)) { l.emergency = true; l.fault = PANNES[Math.floor(Math.random() * PANNES.length)]; toast(`🔧 Panne sur ${l.name} : ${l.fault}. Répare-la depuis le pupitre.`); audio.sfx("alarm"); }
+      if (Math.random() < (gm / 7000) * (1 + l.wear / 1500)) { l.emergency = true; l.fault = PANNES[Math.floor(Math.random() * PANNES.length)]; toast(`🔧 Panne sur ${l.name} : ${l.fault}. Répare-la depuis le pupitre.`); audio.sfx("alarm"); }
     }
   }
 }
@@ -1255,7 +1285,7 @@ document.addEventListener("click", (e) => { if (e.target.closest?.("button, .app
 
 let lastHelp = "";
 function help() {
-  let t = ebuild ? `Clic gauche = poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner · ou bouton ✕ Annuler` : pbuild ? `Tracé de piste : clic = poser un point (du haut vers le bas) · Entrée : terminer · boutons Terminer / Annuler` : build ? `Construction : clic pour poser la station · bouton ✕ pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
+  let t = ebuild ? `Clic gauche = poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner · ou bouton ✕ Annuler` : pbuild ? (pbuild.kind === "road" ? "Route d'accès : clic = poser un point · Entrée : terminer · boutons Terminer / Annuler" : `Tracé de piste : clic = poser un point (du haut vers le bas) · Entrée : terminer · boutons Terminer / Annuler`) : build ? `Construction : clic pour poser la station · bouton ✕ pour annuler${build.len ? " · " + build.len + " m" : ""}` : mode === "fps"
     ? (ride ? "À bord : souris pour regarder · C : vue aérienne" : consoleOpen ? "Pupitre ouvert : clique sur les boutons · E ou clic sur la scène : fermer" : document.pointerLockElement ? "ZQSD : marcher · Maj : courir · K : skis · E : pupitre · B : embarquer · C : vue aérienne · M : carte · , : tablette" : "Clique sur la scène pour reprendre le contrôle · C : vue aérienne")
     : "ZQSD : déplacer la caméra · Espace / X : monter / descendre · Maj : accélérer · Clic gauche : tourner · Molette : zoom · C : vue à pied · M : carte · , : tablette";
   if (TOUCH && !(ebuild || pbuild || build)) t = "";
@@ -1282,6 +1312,7 @@ fx = new Effects(scene, height, TOUCH ? 2 : 3);
 fleet = new Fleet(scene, height, () => pistes, () => skiers);
 fleet.level = (x, z, yaw, hw, hd) => height.level(x, z, yaw, hw, hd); fleet.unlevel = (p) => height.unlevel(p);
 let lastAlert = 0;
+fleet.onHeli = () => { earn("Hélicoptère", -1200); toast("🚁 Évacuation par hélicoptère (−1 200 €)."); };
 skiers.onAccident = (s, p) => { fleet.alert(s, p); audio.sfx("alarm", 0.7); if (performance.now() - lastAlert > 15000) { lastAlert = performance.now(); toast(fleet.buildings.some((b) => b.type === "poste") ? "🚑 Accident sur " + p.name + " : les secouristes interviennent." : "⚠ Accident sur " + p.name + " ! Construis un poste de secours."); } };
 skiers.onUnattended = () => { earn("Amendes", -1500); toast("⚠ Un blessé est parti sans secours : −1 500 €"); };
 let uiT = 0, simT = 0;
@@ -1314,7 +1345,7 @@ renderer.setAnimationLoop(() => {
   if (playing) {
     wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
     if (Math.abs(wx.dark - wxApplied) > 0.01) { wxApplied = wx.dark; applyLight(); }
-    for (const l of lifts) l.wind = wx.windK; skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
+    fleet.windy = wx.windLevel >= 3; for (const l of lifts) l.wind = wx.windK; skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
   }
   if (seasonT !== seasonGoal) { const d = seasonGoal - seasonT; blendSeason(Math.abs(d) < 0.002 ? seasonGoal : seasonT + Math.sign(d) * Math.min(Math.abs(d), dt * 0.45)); }
   {                                                    // la vitesse du temps accélère tout : remontées, hangars, skieurs, véhicules
@@ -1435,7 +1466,7 @@ $("bo-hour").onclick = () => { advance(60); toast("+1 heure : " + hhmm(gameMin))
 $("bo-day").onclick = () => { advance(1440 - gameMin + 8 * 60); toast(`Jour suivant : ${hhmm(gameMin)}.`); };
 $("bo-start").onclick = () => toast(lifts.length ? `${startAll()} remontée(s) démarrée(s).` : "Aucune remontée construite.");
 $("bo-stop").onclick = () => { stopAll(); toast("Toutes les remontées sont à l'arrêt."); };
-$("bo-fix").onclick = () => { for (const l of lifts) { l.fault = null; l.emergency = false; l.wear = 0; l.windBroke = false; l.fixBreak?.(); } refreshUI(); toast("Toutes les remontées sont réparées."); };
+$("bo-fix").onclick = () => { for (const l of lifts) { l.fault = null; l.emergency = false; l.wear = 0; l.windBroke = false; l.repairing = false; l.fixBreak?.(); } refreshUI(); toast("Toutes les remontées sont réparées."); };
 
 /* ---------- Intro cinématique : survol de la station au lancement ---------- */
 function startDemo() {
@@ -1458,6 +1489,9 @@ function startIntro() {
   const cam = [P(-190, -190, 100), P(-50, -80, 50), P(15, -16, 14), P(110, -12, 15), P(L - 25, -22, 28), P(L + 70, -120, 95), P(L * 0.5, -240, 150)];
   const look = [P(60, 0, 0), P(40, 0, 10), P(90, 0, 12), P(175, 0, 14), P(L, 0, 8), P(L * 0.5, -20, 0), P(L * 0.5, 0, 0)];
   intro = { t: 0, cp: new THREE.CatmullRomCurve3(cam, false, "centripetal"), lp: new THREE.CatmullRomCurve3(look, false, "centripetal"), cap: -1 };
+  intro.sound = false; const ready = audio.ctx && audio.ctx.state === "running" && audio.on;
+  if (ready) { audio.introMusic(0, INTRO_T); intro.sound = true; } else if (!audio.on) intro.sound = true;
+  introEl.querySelector("em").textContent = intro.sound ? "Clique ou appuie sur une touche pour passer" : "🔊 Clique pour activer le son";
   menu.classList.add("hidden"); introEl.classList.remove("hidden"); introEl.classList.add("on"); controls.enabled = false; controls.autoRotate = false;
 }
 function introStep(dt) {
@@ -1471,10 +1505,49 @@ function introStep(dt) {
   if (intro.t >= INTRO_T) endIntro();
 }
 function endIntro(quick) {
-  if (!intro) return; intro = null; introEl.classList.remove("on"); introEl.classList.add("hidden"); introCap.classList.remove("show");
+  if (!intro) return; audio.stopIntro(); intro = null; introEl.classList.remove("on"); introEl.classList.add("hidden"); introCap.classList.remove("show");
   if (!quick) { menu.classList.remove("hidden"); controls.enabled = true; controls.autoRotate = true; controls.target.set(demoPts ? (demoPts.A.x + demoPts.B.x) / 2 : 0, 10, demoPts ? (demoPts.A.z + demoPts.B.z) / 2 : 0); camera.position.set(controls.target.x - 150, 90, controls.target.z - 200); }
 }
-for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { if (intro && intro.t > 0.4) endIntro(); }, true);
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => {
+  if (!intro || intro.t < 0.3) return;
+  if (!intro.sound) { intro.sound = true; audio.init(); audio.introMusic(intro.t, INTRO_T); introEl.querySelector("em").textContent = "Clique ou appuie sur une touche pour passer"; return; }
+  endIntro();
+}, true);
 $("btn-intro").onclick = () => { startDemo(); startIntro(); };
 startDemo(); startIntro();
 
+/* ---------- Routes d'accès construites par le joueur ---------- */
+const plenOf = (pts) => pts.reduce((s, q, i) => s + (i ? Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) : 0), 0);
+const spurCost = (len) => Math.round((len * 18) / 10) * 10;
+function startRoad() {
+  closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xf2c200 }));
+  line.frustumCulled = false; line.visible = false; scene.add(line);
+  pbuild = { lv: 0, kind: "road", pts: [], line, cur: null };
+  $("pbar").classList.remove("hidden"); pbarText();
+  toast("Route d'accès : clique les points du tracé (par ex. de la route principale vers ton parking ou ton restaurant).");
+}
+function finishRoad() {
+  const pts = pbuild.pts, len = plenOf(pts);
+  if (pts.length < 2 || len < 20) { toast("Il faut au moins 2 points et une route d'au moins 20 m."); return; }
+  if (!spend("Constructions", spurCost(len), "Route d'accès")) return;
+  endPbuild(); const e = addSpur(pts); fleet?.job(e.x, e.z);
+  toast(`🛣️ Route d'accès créée : ${Math.round(len)} m.`);
+}
+function addSpur(pts) {
+  if (pts.length < 2) return null;
+  const cur = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x, 0, p.z))), n = Math.max(2, Math.round(cur.getLength() / 5));
+  const path = cur.getSpacedPoints(n).map((v) => ({ x: v.x, z: v.z })), len = cur.getLength();
+  const pad = height.corridor(path, 4.5, 11);                    // aplanit le terrain sous la route (lissée en long)
+  const hw = 3.6, pos = [], idx = [];
+  path.forEach((q, i) => {
+    const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, tx = (b.x - a.x) / l, tz = (b.z - a.z) / l;
+    const lx = q.x - tz * hw, lz = q.z + tx * hw, rx = q.x + tz * hw, rz = q.z - tx * hw;
+    pos.push(lx, height(lx, lz) + 0.1, lz, rx, height(rx, rz) + 0.1, rz); if (i) { const k = (i - 1) * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+  });
+  const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  const o = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x3b4049, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); o.receiveShadow = true;
+  const g = new THREE.Group(); g.add(o); scene.add(g); g.userData.geo = geo;
+  const mid = path[path.length >> 1], e = { type: "route_acces", x: mid.x, z: mid.z, yaw: 0, o: g, on: true, pts: pts.map((p) => ({ x: p.x, z: p.z })), pad, len }; eqs.push(e);
+  clearTrees(); refreshEq(); markPlan(); return e;
+}
