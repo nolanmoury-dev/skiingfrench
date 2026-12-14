@@ -11,8 +11,8 @@ export const KINDS = {
   pluie:     { label: "Pluie",       t: [0, 16],  fog: [150, 600],  dark: 0.45, fall: 0.6,  crowd: 0.55, wind: 0.2 },
   orage:     { label: "Orage",       t: [3, 17],  fog: [80, 400],   dark: 0.7,  fall: 1,    crowd: 0.15, wind: 1, storm: true },
 };
-const WINTER = [["clair", 35], ["nuageux", 20], ["neige", 22], ["brouillard", 8], ["vent", 8], ["tempete", 7]];
-const SUMMER = [["clair", 45], ["nuageux", 20], ["pluie", 15], ["brouillard", 5], ["vent", 8], ["orage", 7]];
+const WINTER = [["clair", 40], ["nuageux", 22], ["neige", 24], ["brouillard", 8], ["vent", 2], ["tempete", 2]];
+const SUMMER = [["clair", 50], ["nuageux", 22], ["pluie", 16], ["brouillard", 5], ["vent", 2], ["orage", 2]];
 const lerp = (a, b, t) => a + (b - a) * t;
 
 export class Weather {
