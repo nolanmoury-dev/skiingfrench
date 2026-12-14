@@ -23,6 +23,21 @@ export class Race {
     this.hud = document.createElement("div");
     this.hud.style.cssText = "position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:25;padding:6px 14px;border-radius:10px;background:rgba(10,14,22,.82);color:#fff;font:600 14px system-ui,sans-serif;pointer-events:none;display:none;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis";
     document.body.append(this.hud);
+    this.hold = false; this.player = null; this.onJoin = null;
+    this.joinBtn = document.createElement("button"); this.joinBtn.textContent = "🎿 Participer à la course !";
+    this.joinBtn.style.cssText = "position:fixed;top:106px;left:50%;transform:translateX(-50%);z-index:26;padding:10px 18px;border-radius:10px;border:0;background:#d8323b;color:#fff;font:700 15px system-ui,sans-serif;display:none;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)";
+    this.joinBtn.onclick = () => { if (this.canJoin()) this.onJoin?.(); }; document.body.append(this.joinBtn);
+  }
+  canJoin() { return this.st === "run" && !this.player && this.t < 40; }
+  /* le joueur a fini les mini-jeux : il devient un concurrent (dossard jaune) dont le temps vient de son niveau et de ses tirs */
+  addPlayer(res) {
+    if (this.player || this.st !== "run" || !res) return;
+    const pi = this.piste; let sf = 0; for (const s of pi.slope) sf += 0.8 + 2.5 * clamp(s, -0.1, 0.3); sf /= pi.slope.length || 1;
+    const miss = res.miss.reduce((a, b) => a + b, 0), shoot = res.miss.reduce((a, m) => a + 4 + 3.5 * m, 0), tp = pi.len / ((8 + 3.5 * res.skill) * sf) + shoot, n = this.racers.length;
+    const r = { bib: n + 1, name: "Toi", s: 0, startAt: 45 + Math.floor(n / 2) * 6 + 3, base: 0, acc: 0, next: 2, shoot: 0, miss, fin: false, time: 0, lane: 0, hue: 0.14, scripted: true, tp, player: true };
+    this.racers.push(r); this.player = r; this.rb.count = this.rh.count = n + 1;
+    this.col.setHSL(0.14, 1, 0.5); this.rb.setColorAt(n, this.col); this.col.set(0xf0c8a0); this.rh.setColorAt(n, this.col); this.rb.instanceColor.needsUpdate = this.rh.instanceColor.needsUpdate = true;
+    this.say(`🎿 Tu es inscrit : dossard n°${r.bib} (jaune), ${miss} cible(s) ratée(s). Bonne course !`);
   }
   say(m) { this.onToast?.(m); }
   get running() { return this.st !== "idle"; }
@@ -69,7 +84,7 @@ export class Race {
   }
   buildRacers(n) {
     const names = [...NAMES].sort(() => Math.random() - 0.5), order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
-    this.racers = order.map((b, k) => ({ bib: b + 1, name: names[k % names.length], s: 0, startAt: 20 + k * 6, base: rnd(8, 11.5), acc: rnd(0.55, 0.92), next: 0, shoot: 0, miss: 0, fin: false, time: 0, lane: rnd(-4, 4), hue: (b / n) }));
+    this.racers = order.map((b, k) => ({ bib: b + 1, name: names[k % names.length], s: 0, startAt: 45 + k * 6, base: rnd(8, 11.5), acc: rnd(0.55, 0.92), next: 0, shoot: 0, miss: 0, fin: false, time: 0, lane: rnd(-4, 4), hue: (b / n) }));
     this.rb.count = this.rh.count = n;
     this.racers.forEach((r) => { this.col.setHSL(r.hue, 0.85, 0.5); this.rb.setColorAt(r.bib - 1, this.col); this.col.set(0xf0c8a0); this.rh.setColorAt(r.bib - 1, this.col); });
     this.rb.instanceColor.needsUpdate = this.rh.instanceColor.needsUpdate = true;
@@ -89,11 +104,12 @@ export class Race {
 
   /* ---- Mise à jour à chaque image (temps du jeu) ---- */
   update(dt) {
-    if (this.st === "idle") return; this.t += dt;
+    if (this.st === "idle" || this.hold) return; this.t += dt;
     const pi = this.piste, P = pi.path, N = P.length - 1, L = pi.len, d = this.d; let lead = null, fin = 0;
     if (this.st === "run") for (const r of this.racers) {
       if (r.fin) continue;
-      if (this.t >= r.startAt) {
+      if (r.scripted) { if (this.t >= r.startAt) { const el = this.t - r.startAt; r.s = Math.min(L, (L * el) / r.tp); if (el >= r.tp) { r.s = L; r.fin = true; r.time = r.tp; this.res.push(r); this.onSfx?.("cheer", 0.7); } } }
+      else if (this.t >= r.startAt) {
         if (r.shoot > 0) { r.shoot -= dt; if (r.shoot <= 0) this.onSfx?.("shot", 0.5); }
         else {
           const i = clamp(Math.floor(r.s / pi.ds), 0, N - 1), v = r.base * (0.8 + 2.5 * clamp(pi.slope[i], -0.1, 0.3));
@@ -120,8 +136,8 @@ export class Race {
     this.hudT -= dt; if (this.hudT <= 0) { this.hudT = 0.25; this.drawHud(lead, fin); }
   }
   drawHud(lead, fin) {
-    if (this.st === "idle") { this.hud.style.display = "none"; return; }
-    this.hud.style.display = "block";
+    if (this.st === "idle") { this.hud.style.display = "none"; this.joinBtn.style.display = "none"; return; }
+    this.hud.style.display = "block"; this.joinBtn.style.display = this.canJoin() ? "block" : "none";
     if (this.st === "done") { const w = this.res.slice(0, 3).map((r, i) => `${["🥇", "🥈", "🥉"][i]} ${r.name}`).join("  "); this.hud.textContent = "🏁 Arrivée · " + w; return; }
     const first = Math.min(...this.racers.map((r) => r.startAt)), wait = first - this.t;
     this.hud.textContent = wait > 0 ? `🏁 Biathlon · ${this.piste.name} · départ dans ${Math.ceil(wait)} s` : `🏁 Biathlon · ${this.piste.name} · en tête : ${lead ? lead.name + " (n°" + lead.bib + ")" : "—"} · ${fin}/${this.racers.length} arrivés`;
@@ -130,9 +146,11 @@ export class Race {
     this.st = "done"; this.doneAt = this.t; this.res.sort((a, b) => a.time - b.time);
     const w = this.res[0], gain = 500 * this.racers.length + 14 * this.crowd.length + 800;
     this.onEarn?.("Courses", gain); this.onSfx?.("cheer", 1);
-    this.say(`🏆 ${w.name} (n°${w.bib}) gagne le biathlon en ${fmtT(w.time)} ! Billetterie et sponsors : +${gain.toLocaleString("fr-FR")} €.`); this.renderResults?.();
+    let mine = ""; if (this.player) { const rk = this.res.indexOf(this.player) + 1, prize = [3000, 1500, 800][rk - 1] || 0; if (prize) this.onEarn?.("Courses", prize); mine = ` Toi : ${rk}${rk === 1 ? "er" : "e"} sur ${this.res.length} en ${fmtT(this.player.time)}${prize ? `, prime +${prize.toLocaleString("fr-FR")} €` : ""}.`; }
+    this.say(`🏆 ${w.name} (n°${w.bib}) gagne le biathlon en ${fmtT(w.time)} !${mine} Billetterie et sponsors : +${gain.toLocaleString("fr-FR")} €.`); this.renderResults?.();
   }
   finishUp(silent) {
+    this.player = null; this.hold = false; this.joinBtn.style.display = "none";
     if (this.st === "idle") return; this.st = "idle"; this.root.visible = false; this.deco.clear(); this.racers = []; this.crowd = []; this.rb.count = this.rh.count = this.sb.count = this.sh.count = 0;
     if (this.piste && !this.wasClosed) this.piste.closed = false; this.hud.style.display = "none"; if (!silent) this.say("La piste rouvre au public."); this.piste = null;
   }
