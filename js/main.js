@@ -419,7 +419,18 @@ function snapEq(type, x, z) {
   const S = STOPS[type], sg = r.sd >= 0 ? 1 : -1, off = (r === sp ? 3.6 : road.W / 2) + 1 + S.hd;
   return { x: r.px + r.nx * sg * off, z: r.pz + r.nz * sg * off, yaw: Math.atan2(-r.nx * sg, -r.nz * sg), ok: r.d < 90 };
 }
-let eqs = [], ebuild = null;
+let eqs = [], ebuild = null, selObj = null, objEl = null;
+const eqName = (e) => e.name || EQ[e.type].label;
+const canClose = (e) => isStop(e.type) || e.type === "restaurant" || e.type === "canon_a_neige";
+function setEqClosed(e, v) {
+  if (e.type === "canon_a_neige") e.on = !v; else e.closed = !!v;
+  if (!e.sign && (isStop(e.type) || e.type === "restaurant")) { const m = new THREE.Mesh(new THREE.BoxGeometry(5, 1, 0.3), new THREE.MeshBasicMaterial({ color: 0xd8323b })); m.position.set(0, 4.5, 0); e.o.add(m); e.sign = m; }
+  if (e.sign) e.sign.visible = !!e.closed;
+  if (isStop(e.type) && e.stop) traffic.recount?.();
+  refreshEq(); updateEquip(); refreshObj();
+}
+const eqClosed = (e) => (e.type === "canon_a_neige" ? !e.on : !!e.closed);
+function delEq(e) { refund(e.type === "route_acces" ? spurCost(e.len) : EQ[e.type].cost, eqName(e)); removeEq(e); }
 function addEq(type, x, z, yaw = 0, on = true, user = false, pts = null) {
   if (type === "route_acces") return addSpur(pts || []);
   const o = mk(type); o.position.set(x, height(x, z), z); o.rotation.y = yaw; scene.add(o);
@@ -432,7 +443,7 @@ function addEq(type, x, z, yaw = 0, on = true, user = false, pts = null) {
   else if (fx) { if (type === "lampadaire_piste_ski") { fx.addLamp(e); fx.setNight(nightT); } else fx.addCannon(e); }
   refreshEq(); updateEquip(); return e;
 }
-function removeEq(e) { if (e.type === "route_acces") { height.unlevel(e.pad); e.o.userData.geo?.dispose(); setTimeout(clearTrees, 0); } if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant") height.unlevel(e.pad); else if (e.type !== "route_acces" && e.type !== "passage_pieton") fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
+function removeEq(e) { if (selObj?.o === e) closeObj(); if (e.type === "route_acces") { height.unlevel(e.pad); e.o.userData.geo?.dispose(); setTimeout(clearTrees, 0); } if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant") height.unlevel(e.pad); else if (e.type !== "route_acces" && e.type !== "passage_pieton") fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
 function clearEq() { fleet?.reset(); traffic?.clear(); eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) traffic.removeStop(e); else if (e.cw) road?.removeCrosswalk(e.cw); else if (e.type !== "route_acces" && e.type !== "passage_pieton") fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
 /* Effets de jeu : une piste éclairée reste skiable la nuit ; les canons en marche près d'une piste attirent plus de monde */
 function updateEquip() {
@@ -440,7 +451,7 @@ function updateEquip() {
   const lamps = eqs.filter((e) => e.type === "lampadaire_piste_ski"), guns = eqs.filter((e) => e.type === "canon_a_neige" && e.on && season !== "ete");
   const near = (e, p, r) => { for (let i = 0; i < p.path.length; i += 2) { const q = p.path[i]; if ((q.x - e.x) ** 2 + (q.z - e.z) ** 2 < r * r) return true; } return false; };
   for (const p of pistes) { p.lit = lamps.some((e) => near(e, p, 30)); p.snowy = guns.some((e) => near(e, p, 60)); }
-  skiers.bonus = (1 + Math.min(0.5, 0.1 * guns.filter((e) => pistes.some((p) => near(e, p, 60))).length)) * (1 + 0.08 * Math.min(3, eqs.filter((e) => e.type === "restaurant").length));
+  skiers.bonus = (1 + Math.min(0.5, 0.1 * guns.filter((e) => pistes.some((p) => near(e, p, 60))).length)) * (1 + 0.08 * Math.min(3, eqs.filter((e) => e.type === "restaurant" && !e.closed).length));
   if (!$("tablet").classList.contains("hidden") || true) refreshPistes();
 }
 function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; } }
@@ -455,10 +466,14 @@ function refreshEq() {
   if (!eqs.length) box.innerHTML = '<p class="empty">Aucun équipement posé.</p>';
   for (const e of eqs) {
     const r = document.createElement("div"); r.className = "prow";
-    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${EQ[e.type].label}${isBuilding(e.type) || e.type === "route_acces" ? (e.len ? " · " + Math.round(e.len) + " m" : "") : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
+    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${eqName(e)}${e.closed ? " · ⛔ fermé" : ""}${isBuilding(e.type) || e.type === "route_acces" ? (e.len ? " · " + Math.round(e.len) + " m" : "") : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
     b.onclick = () => { closeAll(); if (mode === "orbit") { controls.target.set(e.x, height(e.x, e.z), e.z); camera.position.set(e.x + 25, height(e.x, e.z) + 18, e.z + 25); } };
-    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.onclick = () => { refund(e.type === "route_acces" ? spurCost(e.len) : EQ[e.type].cost, EQ[e.type].label); removeEq(e); };
-    if (e.type === "canon_a_neige") { const t = document.createElement("button"); t.className = "btn mini"; t.textContent = e.on ? "Arrêter" : "Lancer"; t.onclick = () => { e.on = !e.on; refreshEq(); updateEquip(); }; r.append(b, t, d); } else r.append(b, d);
+    const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => delEq(e);
+    const ed = document.createElement("button"); ed.className = "btn mini"; ed.textContent = "✎"; ed.title = "Renommer"; ed.onclick = () => renameEq(e);
+    b.onclick = ((f) => () => { f(); openObj("eq", e); })(b.onclick);
+    r.append(b, ed);
+    if (canClose(e)) { const t = document.createElement("button"); t.className = "btn mini"; t.textContent = e.type === "canon_a_neige" ? (e.on ? "Arrêter" : "Lancer") : e.closed ? "Ouvrir" : "Fermer"; t.onclick = () => setEqClosed(e, !eqClosed(e)); r.append(t); }
+    r.append(d);
     box.append(r);
   }
 }
@@ -581,7 +596,7 @@ function askName(title, cur, cb) {
   ov.addEventListener("pointerdown", (e) => { if (e.target === ov) done(null); });
   row.append(no, ok); bx.append(t, inp, row); ov.append(bx); document.body.append(ov); setTimeout(() => { inp.focus(); inp.select(); }, 30);
 }
-function setPisteName(p, n) { Object.defineProperty(p, "name", { value: n, writable: true, configurable: true, enumerable: true }); p.custom = true; }
+function setPisteName(p, n) { p.name = n; p.custom = true; }
 function renamePiste(p) { askName("Nom de la piste", p.name, (n) => { setPisteName(p, n); refreshPistes(); updateEquip?.(); }); }
 function renameLift(l) { askName("Nom de la remontée", l.name, (n) => { l.setName(n); lastSig = ""; refreshUI(); }); }
 function refreshPistes() {
@@ -763,8 +778,46 @@ canvas.addEventListener("pointerup", (e) => {
   }
   const hit = pick(e, lifts.flatMap((l) => l.pick))[0];
   let o = hit?.object; while (o && !o.userData.lift) o = o.parent;
-  select(o ? o.userData.lift : null);
+  const eh = pick(e, eqs.map((q) => q.o))[0]; let eo = null;
+  if (eh) for (let q = eh.object; q && !eo; q = q.parent) eo = eqs.find((x) => x.o === q) || null;
+  if (o && (!eo || hit.distance <= eh.distance)) { closeObj(); select(o.userData.lift); return; }
+  if (eo) { select(null); openObj("eq", eo); return; }
+  const ph = pick(e, pistes.map((p) => p.ribbon))[0], pp = ph && pistes.find((p) => p.ribbon === ph.object);
+  select(null); if (pp) openObj("piste", pp); else closeObj();
 });
+
+/* ---------- Panneau d'objet : clic sur un équipement ou une piste → renommer, ouvrir / fermer, supprimer ---------- */
+function renameEq(e) { askName("Nom de l'équipement", eqName(e), (n) => { e.name = n; refreshEq(); refreshObj(); }); }
+function closeObj() { selObj = null; if (objEl) objEl.style.display = "none"; }
+function openObj(k, o) { selObj = { k, o }; refreshObj(); }
+function refreshObj() {
+  if (!selObj) return;
+  if (!objEl) {
+    objEl = document.createElement("div"); objEl.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:60;width:min(380px,92vw);background:rgba(15,42,92,.96);color:#fff;border:1px solid #fff4;border-radius:12px;padding:10px 12px;font:600 14px sans-serif;display:flex;flex-direction:column;gap:8px;box-shadow:0 6px 24px #0008";
+    for (const ev of ["pointerdown", "pointerup", "click"]) objEl.addEventListener(ev, (e) => e.stopPropagation());
+    document.body.append(objEl);
+  }
+  const { k, o } = selObj, isP = k === "piste", row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+  const mkb = (t, f, tt) => { const b = document.createElement("button"); b.className = "btn mini"; b.textContent = t; if (tt) b.title = tt; b.onclick = f; row.append(b); return b; };
+  const head = document.createElement("div"); head.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px";
+  const nm = document.createElement("span"); nm.style.cssText = "font-size:16px;cursor:pointer"; nm.textContent = (isP ? o.name : eqName(o)) + " ✎"; nm.title = "Renommer"; nm.onclick = () => (isP ? renamePiste(o) : renameEq(o));
+  const x = document.createElement("button"); x.className = "btn mini"; x.textContent = "✕"; x.onclick = closeObj; head.append(nm, x);
+  const st = document.createElement("div"); st.style.cssText = "font-weight:500;opacity:.85";
+  if (isP) {
+    st.textContent = `${Math.round(o.len)} m · pente ${Math.round(o.avg * 100)} % · ${skiers ? skiers.inPiste(o) : 0} skieur(s) · ${o.closed ? "⛔ fermée" : "✅ ouverte"}`;
+    mkb(o.closed ? "Ouvrir" : "Fermer", () => { o.closed = !o.closed; refreshPistes(); refreshObj(); });
+    mkb("Niveau", () => { o.setLevel((o.lv + 1) % 4); refreshPistes(); refreshObj(); });
+    mkb("Damer", () => { const er = fleet?.groom(o); toast(er || `Une dameuse part damer ${o.name}.`); setTimeout(refreshObj, 50); });
+    mkb("Supprimer", () => { refund(pisteCost(o.lv, o.len), o.name); closeObj(); removePiste(o); });
+  } else {
+    const e = o, c = eqClosed(e);
+    st.textContent = e.type === "canon_a_neige" ? (season === "ete" ? "À l'arrêt (été)" : c ? "⛔ Arrêté" : "✅ En marche") : canClose(e) ? (c ? "⛔ Fermé" : "✅ Ouvert") : e.type === "lampadaire_piste_ski" ? "S'allume la nuit" : EQ[e.type].label;
+    if (isStop(e.type) && STOPS[e.type].kind === "car") st.textContent += ` · ${STOPS[e.type].cap} skieurs max`;
+    if (canClose(e)) mkb(e.type === "canon_a_neige" ? (c ? "Lancer" : "Arrêter") : c ? "Ouvrir" : "Fermer", () => setEqClosed(e, !c));
+    mkb("Supprimer", () => delEq(e), "Supprimer (remboursement)");
+  }
+  objEl.replaceChildren(head, st, row); objEl.style.display = "flex";
+}
 
 function refreshUI() {
   $("st-lifts").textContent = `${lifts.filter((l) => l.running && !l.emergency).length} / ${lifts.length}`;
@@ -863,7 +916,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1016,7 +1069,7 @@ function startGame(data, kind) {
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); }
-  for (const [t, x, z, y, on, pp] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null);
+  for (const [t, x, z, y, on, pp, cl, nmq] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (cl) setEqClosed(ne, true); } }
   refreshPistes(); refreshUI();
   for (const j of data?.courses || []) if (j.pts) { const pl = planTrack(j.pts, !!j.loop); if (pl) addCourse(pl, j.pts, !!j.loop, j.g, j.left || 0); }
   if (race) { race.reset(); race.cfg = { ...defCfg(), ...(data?.race || {}) }; race.refreshUI(); }
