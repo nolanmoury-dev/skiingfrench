@@ -800,6 +800,54 @@ canvas.addEventListener("pointerup", (e) => {
   select(null); if (pp) openObj("piste", pp); else closeObj();
 });
 
+/* ---------- Survol (ordinateur) : une petite image de la remontée + son état apparaissent près de la souris ---------- */
+const ICONS = {};
+function liftIcon(key) {
+  if (ICONS[key]) return ICONS[key];
+  const T = TYPES[key], W = 200, H = 110, cv = document.createElement("canvas"); cv.width = W; cv.height = H; const c = cv.getContext("2d");
+  const sky = c.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, "#7fb6ee"); sky.addColorStop(1, "#d7ecff"); c.fillStyle = sky; c.fillRect(0, 0, W, H);
+  c.fillStyle = "#c9d4e2"; c.beginPath(); c.moveTo(0, 62); c.lineTo(52, 30); c.lineTo(88, 52); c.lineTo(130, 22); c.lineTo(W, 58); c.lineTo(W, H); c.lineTo(0, H); c.fill();
+  c.fillStyle = "#fff"; c.beginPath(); c.moveTo(0, 100); c.lineTo(W, 44); c.lineTo(W, H); c.lineTo(0, H); c.fill();
+  const x0 = 16, y0 = 92, x1 = 184, y1 = 46, at = (t) => [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], k = T.kind, col = T.detach ? "#0f2a5c" : "#d8323b";
+  c.lineCap = "round";
+  if (k === "belt") { c.strokeStyle = "#23272e"; c.lineWidth = 9; c.beginPath(); c.moveTo(x0, y0 + 2); c.lineTo(x1, y1 + 2); c.stroke(); c.strokeStyle = "#f4f7fb"; c.lineWidth = 1.5; c.setLineDash([6, 8]); c.stroke(); c.setLineDash([]); }
+  else if (k === "funi") { c.strokeStyle = "#555b66"; c.lineWidth = 3; c.beginPath(); c.moveTo(x0, y0 + 3); c.lineTo(x1, y1 + 3); c.stroke(); for (const t of [0.3, 0.72]) { const [x, y] = at(t); c.save(); c.translate(x, y); c.rotate(Math.atan2(y1 - y0, x1 - x0)); c.fillStyle = "#d8323b"; c.fillRect(-22, -13, 44, 13); c.fillStyle = "#9ed0ff"; for (let i = -18; i < 16; i += 12) c.fillRect(i, -11, 9, 6); c.restore(); } }
+  else {
+    c.strokeStyle = "#23272e"; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x0, y0 - 26); c.lineTo(x1, y1 - 26); c.stroke();
+    if (k !== "surface") for (const t of [0.04, 0.5, 0.96]) { const [x, y] = at(t); c.fillStyle = "#8d98a8"; c.fillRect(x - 2, y - 28, 4, 30); c.fillRect(x - 6, y - 30, 12, 3); }
+    for (const t of k === "tram" ? [0.55] : [0.22, 0.5, 0.78]) {
+      const [x, y] = at(t), top = y - 26 + (k === "tram" ? 0 : 0);
+      c.strokeStyle = "#23272e"; c.lineWidth = 1.4;
+      if (k === "chair") { const n = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6 }[key] || 2, w = 4 + n * 4; c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 16); c.stroke(); c.fillStyle = col; c.fillRect(x - w / 2, top + 16, w, 4); c.fillRect(x - w / 2, top + 9, w, 2.5); for (let i = 0; i < n; i++) { c.fillStyle = ["#f0a020", "#2f6fb8", "#1fa64a", "#d8323b", "#8a3fb8", "#f4f7fb"][i]; c.fillRect(x - w / 2 + 2 + i * 4, top + 11, 3, 5); } }
+      else if (k === "cabin") { c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 8); c.stroke(); c.fillStyle = col; c.fillRect(x - 10, top + 8, 20, 6); c.fillStyle = "#9ed0ff"; c.fillRect(x - 10, top + 14, 20, 9); c.fillStyle = col; c.fillRect(x - 10, top + 23, 20, 3); }
+      else if (k === "tram") { c.beginPath(); c.moveTo(x - 7, top); c.lineTo(x - 7, top + 6); c.moveTo(x + 7, top); c.lineTo(x + 7, top + 6); c.stroke(); c.fillStyle = "#d8323b"; c.fillRect(x - 24, top + 20, 48, 11); c.fillStyle = "#9ed0ff"; c.fillRect(x - 24, top + 8, 48, 12); c.fillStyle = "#f4f7fb"; c.fillRect(x - 24, top + 6, 48, 3); }
+      else { c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 22); c.stroke(); c.fillStyle = "#23272e"; c.beginPath(); c.arc(x, top + 23, 4, 0, 7); c.fill(); }
+    }
+  }
+  c.fillStyle = "#0f2a5c"; c.fillRect(0, 0, 44, 16); c.fillStyle = "#fff"; c.font = "700 11px sans-serif"; c.textBaseline = "middle"; c.fillText(T.code, 6, 8.5);
+  return (ICONS[key] = cv);
+}
+let hoverEl = null, hoverT = 0, hoverLift = null;
+function hideHover() { hoverLift = null; if (hoverEl) hoverEl.style.display = "none"; }
+if (!TOUCH) {
+  canvas.addEventListener("pointerleave", hideHover);
+  canvas.addEventListener("pointermove", (e) => {
+    if (performance.now() - hoverT < 50) return; hoverT = performance.now();
+    if (!playing || mode === "fps" || overlayOpen() || ebuild || build || pbuild || bull || e.buttons) return hideHover();
+    const h = pick(e, lifts.flatMap((l) => l.pick))[0]; let o = h?.object; while (o && !o.userData.lift) o = o.parent;
+    const l = o?.userData.lift; if (!l) return hideHover();
+    if (!hoverEl) {
+      hoverEl = document.createElement("div"); hoverEl.style.cssText = "position:fixed;z-index:55;pointer-events:none;background:rgba(15,42,92,.96);color:#fff;border:1px solid #fff5;border-radius:10px;padding:6px;font:600 13px sans-serif;box-shadow:0 4px 18px #0007;display:none";
+      hoverEl.innerHTML = '<canvas width="200" height="110" style="display:block;border-radius:6px"></canvas><div class="ht-n" style="margin-top:5px;font-size:14px"></div><div class="ht-s" style="font-weight:500;opacity:.85"></div>'; document.body.append(hoverEl);
+    }
+    if (hoverLift !== l) { hoverLift = l; hoverEl.querySelector("canvas").getContext("2d").drawImage(liftIcon(l.key), 0, 0); }
+    hoverEl.querySelector(".ht-n").textContent = l.name; hoverEl.querySelector(".ht-s").textContent = `${l.T.label} · ${Math.round(l.L)} m · ${l.status}`;
+    hoverEl.style.display = "block"; const w = hoverEl.offsetWidth, hh = hoverEl.offsetHeight;
+    hoverEl.style.left = Math.min(innerWidth - w - 8, e.clientX + 16) + "px"; hoverEl.style.top = Math.min(innerHeight - hh - 8, e.clientY + 16) + "px";
+  });
+  canvas.addEventListener("pointerdown", hideHover);
+}
+
 /* ---------- Panneau d'objet : clic sur un équipement ou une piste → renommer, ouvrir / fermer, supprimer ---------- */
 function renameEq(e) { askName("Nom de l'équipement", eqName(e), (n) => { e.name = n; refreshEq(); refreshObj(); }); }
 function closeObj() { selObj = null; if (objEl) objEl.style.display = "none"; }
@@ -1520,6 +1568,7 @@ const scrolled = new WeakSet(), btn = (el, text) => { if (el && !scrolled.has(el
 const canvasHole = (pt, text) => () => (tabletOpen() ? { el: document.querySelector("#tablet [data-close]"), text: "Ferme la tablette pour poser ça sur la montagne." } : { rect: holeAt(pt()), text });
 const eqBtn = (e) => [...$("eq-build").children].find((b) => b.textContent.startsWith(e));
 let tutoGift = false, tutoGroom = false;
+const speedEl = () => { const b = $("btn-speed"); return b && b.getBoundingClientRect().width > 0 ? b : document.querySelector("[data-ts]") || b; };   // bouton de vitesse du temps (haut gauche)
 const has = (t) => !!fleet?.buildings.some((q) => q.type === t);
 function eqTuto(type, emoji, label, ptFn, pick) {
   const ok = () => has(type);
@@ -1530,23 +1579,28 @@ function eqTuto(type, emoji, label, ptFn, pick) {
   ];
 }
 const tutoSteps = [
-  { info: "C'est parti", get: () => ({ text: "Bienvenue à SkiingFrench ! Je te guide pour ouvrir ta station : un arrêt de bus, une remontée, une piste, puis on démarre. Tout sera assombri sauf l'endroit où cliquer." }) },
+  { info: "C'est parti", get: () => ({ text: "Bienvenue à SkiingFrench ! Je te guide pour ouvrir ta station : un arrêt de bus, un entrepôt à camions, une remontée, une piste, puis on démarre. Tout sera assombri sauf l'endroit où cliquer." }) },
   { ok: () => tabletOpen() || ebuild || build || pbuild || traffic.stops.length, get: () => ({ el: $("btn-tab"), text: "Ouvre la tablette de gestion (bouton « Tablette » ou touche , )." }) },
   { ok: () => (tabletOpen() && curView() === "eq") || ebuild || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.") },
   { ok: () => ebuild?.type === "arret_bus" || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.", () => btn(eqBtn("🚏"), "Choisis « Arrêt de bus ». Les skieurs arrivent par la route.")) },
   { enter: () => { tp = null; tutoPts(); tutoCam(); }, requires: () => ebuild?.type === "arret_bus" || traffic.stops.length, ok: () => traffic.stops.length > 0,
     get: canvasHole(() => tutoPts().R, "Clique sur la route : l'arrêt se colle au bord, face à la route.") },
+  { info: "Compris", get: () => ({ text: "Avant toute remontée, il faut un entrepôt : ses camions vont sur chaque chantier et construisent la remontée. Sans entrepôt, pas de remontée ! On le pose d'abord." }) },
+  ...eqTuto("entrepot", "🚚", "Entrepôt à camions", (M) => ({ x: M.x - 95, z: M.z + 20 }), "Choisis « Entrepôt à camions »."),
   { ok: () => (tabletOpen() && curView() === "lifts") || build || lifts.length, get: () => appGet("lifts", "Ouvre l'app Remontées.") },
   { ok: () => build?.key === "ts4" || lifts.length, get: () => appGet("lifts", "Ouvre l'app Remontées.", () => btn($("build-types").children[Object.keys(TYPES).indexOf("ts4")], "Choisis « Télésiège fixe 4 places ».")) },
   { enter: tutoCam, requires: () => build?.key === "ts4" || lifts.length, ok: () => build?.a || lifts.length, get: canvasHole(() => tutoPts().A, "Clique ici : ce sera la gare du bas.") },
   { enter: tutoCam, requires: () => build?.a || lifts.length, ok: () => lifts.length > 0, get: canvasHole(() => tutoPts().B, "Clique ici : la gare du haut (la remontée doit faire 150 à 1000 m).") },
+  { info: "Compris", requires: () => lifts.length, get: () => ({ text: "Les camions de l'entrepôt construisent ta remontée : c'est un chantier qui prend du temps. Tu peux faire passer le temps plus vite avec le bouton de vitesse, en haut à gauche : ×1, ×2, ×3 puis ×10." }) },
+  { requires: () => lifts.length, ok: () => timeScale >= 2 || lifts.every((l) => !l.building), get: () => ({ el: speedEl(), text: "Clique sur le bouton de vitesse (en haut à gauche) pour passer en ×2. Clique encore pour aller jusqu'à ×10." }) },
   { ok: () => (tabletOpen() && curView() === "pistes") || pbuild || pistes.length, get: () => appGet("pistes", "Ouvre l'app Pistes.") },
   { ok: () => pbuild || pistes.length, get: () => appGet("pistes", "Ouvre l'app Pistes.", () => btn($("piste-build").children[0], "Choisis « Piste verte » (facile).")) },
   { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 1 || pistes.length, get: canvasHole(() => ({ x: tutoPts().B.x - 22, z: tutoPts().B.z - 10 }), "Pose le 1er point de la piste, en haut (à côté de la remontée).") },
   { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 2 || pistes.length, get: canvasHole(() => ({ x: tutoPts().M.x - 22, z: tutoPts().M.z }), "2e point, au milieu.") },
   { enter: tutoCam, requires: () => pbuild || pistes.length, ok: () => (pbuild?.pts.length || 0) >= 3 || pistes.length, get: canvasHole(() => ({ x: tutoPts().A.x - 22, z: tutoPts().A.z + 6 }), "3e point, en bas.") },
   { requires: () => pbuild || pistes.length, ok: () => pistes.length > 0, get: () => ({ el: $("pbar-ok"), text: "Clique sur « Terminer » pour créer la piste." }) },
-  { enter: tutoCam, requires: () => lifts.length, ok: () => selected || lifts.some((l) => l.running), get: canvasHole(() => tutoPts().A, "Clique sur la gare du bas de ta remontée : son pupitre s'ouvre.") },
+  { requires: () => lifts.length, ok: () => lifts.every((l) => !l.building), get: () => ({ el: speedEl(), text: "Le chantier n'est pas fini : mets le temps en ×10 avec ce bouton (en haut à gauche) et attends que les camions terminent." }) },
+  { enter: () => { tutoCam(); if (timeScale > 1) { setTimeScale(1); toast("Temps remis à ×1."); } }, requires: () => lifts.length, ok: () => selected || lifts.some((l) => l.running), get: canvasHole(() => tutoPts().A, "Clique sur la gare du bas de ta remontée : son pupitre s'ouvre.") },
   { requires: () => lifts.length, ok: () => lifts.some((l) => l.running),
     get: () => { const b = $("lp-start"); return b.getBoundingClientRect().width > 0 && !tabletOpen() ? { el: b, text: "Appuie sur « Démarrer » : la remontée tourne et les skieurs arrivent en bus." } : canvasHole(() => tutoPts().A, "Reclique sur la gare du bas pour rouvrir le pupitre.")(); } },
   /* — suite : dameuses, secouristes, camions — */
@@ -1556,8 +1610,6 @@ const tutoSteps = [
   { requires: () => has("garage"), ok: () => tutoGroom, get: () => appGet("flotte", "Ouvre l'app Flotte et secours.", () => btn($("fl-groom"), "Clique « Damer toutes les pistes » : les dameuses sortent et damment.")) },
   { info: "Compris", get: () => ({ text: "Oups, un skieur vient de tomber : il est blessé ! Sans secours, il reste couché et tu paies une amende. Il te faut un poste de secours : une motoneige et 2 secouristes." }) },
   ...eqTuto("poste", "🚑", "Poste de secours", (M) => ({ x: M.x + 80, z: M.z + 50 }), "Choisis « Poste de secours »."),
-  { info: "Compris", get: () => ({ text: "Dernier bâtiment : l'entrepôt. Ses camions partent sur chaque chantier (remontées) : sans lui, tout se construit d'un coup, mais sans les travaux en animation." }) },
-  ...eqTuto("entrepot", "🚚", "Entrepôt à camions", (M) => ({ x: M.x - 95, z: M.z + 20 }), "Choisis « Entrepôt à camions »."),
   { info: "Terminer", get: () => ({ text: "Bravo, ta station ouvre ! Tablette → Objectifs te donne la suite (restaurant, pistes de nuit…), avec des récompenses. Surveille aussi le vent : en vigilance orange ou rouge, arrête les remontées." }) },
 ];
 const tuto = new Tuto(tutoSteps, (skipped) => { settings.tutoDone = true; saveSettings(); if (!skipped) { toast("🎓 Tutoriel terminé !"); audio.sfx("cash"); } });
