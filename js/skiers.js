@@ -206,14 +206,14 @@ export class Skiers {
   inPiste(p) { return this.list.filter((s) => s.piste === p).length; }
 
   /* ---- Choix de la clientèle : un niveau vient s'il existe une piste de ce niveau desservie par une remontée en marche ---- */
-  served(p, lifts) { if (p.closed || (this.dark && !p.lit)) return false; return lifts.some((l) => l.running && !l.emergency && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
+  served(p, lifts) { if (p.closed || (this.dark && !p.lit)) return false; return lifts.some((l) => l.running && !l.emergency && !l.closed && Math.hypot(l.B.x - p.start.x, l.B.z - p.start.z) < 110); }
   attraction(lifts, pistes) {
     const a = [0, 0, 0, 0];
     for (const p of pistes) if (this.served(p, lifts)) a[p.lv] = 1;
     return a;
   }
   target(lifts, a) {
-    let cap = 0; for (const l of lifts) if (l.running && !l.emergency) cap += CAP[l.key] || 20;
+    let cap = 0; for (const l of lifts) if (l.running && !l.emergency && !l.closed) cap += CAP[l.key] || 20;
     const share = a.reduce((s, v, i) => s + v * WEIGHT[i], 0), wd = this.sched.day % 7;
     const n = cap * share * (wd >= 5 ? 1.3 : wd === 4 ? 1 : 0.85) * this.bonus * Math.pow(PASS / this.price, 0.9);     // week-end plus chargé ; un forfait cher décourage
     return Math.round(Math.min(200, 10 + 2.2 * this.stopCap, Math.round(n)) * (this.wmul ?? 1) * (this.rate ?? 1));                          // le nombre de skieurs dépend de la capacité des arrêts de bus et parkings
@@ -251,7 +251,7 @@ export class Skiers {
   pickLift(s, lifts, pistes) {
     let best = null, bs = 1e9;
     for (const l of lifts) {
-      if (!l.running || l.emergency || s.avoid === l) continue;
+      if (!l.running || l.emergency || l.closed || s.avoid === l) continue;
       if (this.road && !this.road.crosswalks.length && this.road.side(s.x, s.z) !== this.road.side(l.A.x, l.A.z)) continue;           // pas de passage piéton : on ne traverse pas la route
       if (!this.pistesFor(s, pistes, l.B).length) continue;
       const q = this.queues.get(l)?.length || 0, sc = Math.hypot(s.x - l.A.x, s.z - l.A.z) + q * (12 / (SEATS[l.key] > 8 ? 4 : SEATS[l.key] || 1)) + rnd(0, 25);
@@ -330,7 +330,7 @@ export class Skiers {
       while (this.acc >= 1) { this.acc--; this.spawn(a); }
     } else this.acc = 0;
     if (!day) { if (this.list.length) this.clear(); return; }                              // la nuit : plus personne
-    for (const [l, q] of this.queues) if (!lifts.includes(l)) { q.forEach((s) => (s.st = "choose")); this.queues.delete(l); }
+    for (const [l, q] of this.queues) if (!lifts.includes(l) || l.closed) { q.forEach((s) => (s.st = "choose")); this.queues.delete(l); }
     this.runLifts(dt, lifts);
 
     for (let i = this.list.length - 1; i >= 0; i--) {
