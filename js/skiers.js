@@ -110,7 +110,7 @@ export class Piste {
   setLevel(lv) {
     const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.emat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
     this.rmat.opacity = 0.1;                                                 // simple voile : la piste ne « bave » plus sur la neige
-    this.name = `Piste ${LEVELS[lv].name} ${this.n}`;
+    if (!this.custom) this.name = `Piste ${LEVELS[lv].name} ${this.n}`;      // un nom choisi par le joueur est conservé quand la couleur change
   }
   /* point à l'abscisse d (m), décalé latéralement de off (m) */
   at(d, off, out) {
@@ -121,7 +121,7 @@ export class Piste {
   }
   get start() { return this.path[0]; }
   get end() { return this.path[this.path.length - 1]; }
-  toJSON() { return { lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
+  toJSON() { return { ...(this.custom ? { nm: this.name } : {}), lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
   dispose() { this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.emat.dispose(); this.pmat.dispose(); this.gmat.dispose(); }
 }
 
