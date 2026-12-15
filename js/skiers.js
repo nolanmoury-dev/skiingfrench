@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { propParts, POLE } from "./props.js";
+import { skierGeo } from "./skiermodels.js";
 
 /* ---------- Niveaux de pistes et de skieurs ---------- */
 export const LEVELS = [
@@ -126,6 +127,7 @@ export class Piste {
 }
 
 /* ---------- Silhouette de skieur (géométrie fusionnée, couleurs par sommet) ---------- */
+const SKI_COL = [0x1fa6d0, 0xd8323b, 0xf0a020, 0x23272e, 0x2fae55, 0x8a3fb8, 0xf4f7fb, 0x2f6fb8];
 const JACKETS = [0xd8323b, 0x2f6fb8, 0xf0a020, 0x1fa64a, 0xf4f7fb, 0x8a3fb8, 0x0f2a5c, 0xe8e83a];
 function paint(g, color) {
   g = g.index ? g.toNonIndexed() : g;
@@ -181,7 +183,10 @@ export class Skiers {
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
     this.summer = false; this.dark = false; this.bonus = 1;
     this.sched = { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };     // horaires du domaine (modifiés depuis la tablette)
-    this.geo = JACKETS.map((j, i) => { const h = JACKETS[(i + 3) % JACKETS.length]; return { stand: bodyGeo(j, false, h), seat: bodyGeo(j, true, h), bike: bikeGeo(j, h), seatS: bodyGeo(j, true, h, true) }; });
+    this.geo = JACKETS.map((j, i) => {                                // silhouettes issues des modèles 3D : couleurs de veste, casque, skis et vélo variées
+      const n = JACKETS.length, h = JACKETS[(i + 3) % n], k = { jacket: j, helmet: h, ski: SKI_COL[i % SKI_COL.length], pack: JACKETS[(i + 5) % n], frame: JACKETS[(i + 5) % n], fork: JACKETS[(i + 2) % n], rim: SKI_COL[(i + 3) % SKI_COL.length] };
+      return { stand: skierGeo("stand", k), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }) };
+    });
   }
   geoFor(s, seated) { const g = this.geo[s.ji]; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
