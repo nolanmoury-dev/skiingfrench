@@ -10,6 +10,7 @@ import { Weather, KINDS } from "./weather.js";
 import { Race, defCfg, buildCourseVisuals, BIATHLON_COST, GRADIN_COST, MAX_GRADINS } from "./race.js";
 import { MiniGame } from "./minigame.js";
 import { Tuto } from "./tuto.js";
+import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
 const $ = (id) => document.getElementById(id);
@@ -329,7 +330,7 @@ function enterFps() {
 }
 function exitFps() {
   camera.fov = 55; camera.updateProjectionMatrix(); ski.roll = 0; ski.tuck = 0;
-  mode = "orbit"; ride = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false;
+  mode = "orbit"; ride = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false; bikeRig.visible = false;
   document.exitPointerLock?.();
   const g = height(player.x, player.z);
   controls.enabled = true;
@@ -349,7 +350,7 @@ function walk(dt) {
   if (skis) {
     const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), lx = Math.cos(player.yaw), lz = -Math.sin(player.yaw);
     const e = 1.5, gx = (height(player.x + e, player.z) - height(player.x - e, player.z)) / (2 * e), gz = (height(player.x, player.z + e) - height(player.x, player.z - e)) / (2 * e);
-    const k = 9.81 / (1 + gx * gx + gz * gz);                       // composante de la gravité le long de la pente
+    const bk = season === "ete", k = (bk ? 8 : 9.81) / (1 + gx * gx + gz * gz);   // composante de la gravité le long de la pente (vélo : un peu moins)
     vel.x -= gx * k * dt; vel.z -= gz * k * dt;
     let vf = vel.x * fx + vel.z * fz, vl = vel.x * lx + vel.z * lz;
     const braking = f < 0, tuck = run && f >= 0 && vf > 3;
@@ -357,13 +358,13 @@ function walk(dt) {
     const speed = Math.hypot(vf, vl);
     if (r) { player.yaw -= r * Math.max(0.55, 1.9 - speed * 0.07) * dt; turnLean = r; }
     // carres : la vitesse latérale est « avalée » (les skis tiennent), un peu moins en chasse-neige
-    const grip = braking ? 9 : tuck ? 3.2 : 5.5; vl *= Math.exp(-grip * dt);
+    const grip = bk ? 12 : braking ? 9 : tuck ? 3.2 : 5.5; vl *= Math.exp(-grip * dt);
     // frottements : neige, chasse-neige, air (moins en recherche de vitesse)
-    vf -= vf * (0.025 + (braking ? 1.6 : 0)) * dt;
-    vf -= Math.sign(vf) * (tuck ? 0.0012 : 0.0042) * vf * vf * dt * (1 + wx.windK * 0);
-    if (f > 0 && vf < 6.5) vf += 3.2 * dt;                         // poussée des bâtons
+    vf -= vf * ((bk ? 0.07 : 0.025) + (braking ? (bk ? 2.2 : 1.6) : 0)) * dt;
+    vf -= Math.sign(vf) * (tuck ? 0.0012 : bk ? 0.006 : 0.0042) * vf * vf * dt * (1 + wx.windK * 0);
+    if (f > 0 && vf < (bk ? (run ? 11 : 7.5) : 6.5)) vf += (bk ? 3.6 : 3.2) * dt;       // poussée des bâtons / coups de pédale
     if (Math.abs(vf) < 0.05 && !f && Math.hypot(gx, gz) < 0.04) vf = 0;
-    if (Math.abs(vf) > 38) vf = Math.sign(vf) * 38;
+    if (Math.abs(vf) > (bk ? 24 : 38)) vf = Math.sign(vf) * (bk ? 24 : 38);
     vel.x = fx * vf + lx * vl; vel.z = fz * vf + lz * vl;
     ski.v = Math.hypot(vf, vl);
     dx = vel.x; dz = vel.z;
@@ -374,7 +375,7 @@ function walk(dt) {
     dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp; dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp; }
   player.x = Math.max(-LIM, Math.min(LIM, player.x + dx * dt));
   player.z = Math.max(-LIM, Math.min(LIM, player.z + dz * dt));
-  const eyeH = 1.7 - 0.45 * ski.tuck, gy = height(player.x, player.z) + eyeH;
+  const eyeH = (skis && season === "ete" ? 1.5 : 1.7) - 0.45 * ski.tuck, gy = height(player.x, player.z) + eyeH;
   camera.position.set(player.x, camera.position.y + (gy - camera.position.y) * Math.min(1, dt * 12), player.z);
   ski.roll += (-turnLean * Math.min(0.12, ski.v * 0.006) - ski.roll) * Math.min(1, dt * 5);
   camera.rotation.set(player.pitch, player.yaw, ski.roll, "YXZ");
@@ -1012,35 +1013,31 @@ $("op-reset").onclick = () => { Object.assign(KB, KB_DEF); settings.keys = null;
 $("btn-cont").disabled = !loadSave();
 
 /* ---------- Piéton : skis, pupitre de gare, embarquement ---------- */
-const skiRig = new THREE.Group();
+const skiRig = new THREE.Group(), bikeRig = new THREE.Group();      // skis + bâtons, ou vélo + bras, d'après les modèles 3D fournis (couleurs par sommet, modifiables)
 {
-  const mk = (c, r) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
-  const navy = mk(0x0f2a5c, 0.4), white = mk(0xf4f7fb, 0.5), dark = mk(0x14181f, 0.7);
-  for (const s of [-1, 1]) {
-    const part = (g, m, x, y, z, rx = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.x = rx; skiRig.add(o); };
-    part(new THREE.BoxGeometry(0.1, 0.03, 1.7), navy, s * 0.14, 0.02, -0.9);
-    part(new THREE.BoxGeometry(0.03, 0.032, 1.5), white, s * 0.14, 0.026, -0.9);
-    part(new THREE.BoxGeometry(0.1, 0.03, 0.26), navy, s * 0.14, 0.075, -1.84, 0.5);
-    part(new THREE.BoxGeometry(0.11, 0.22, 0.3), dark, s * 0.14, 0.14, -0.05);
-  }
-  skiRig.rotation.order = "YXZ"; skiRig.visible = false; scene.add(skiRig);
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+  const sm = new THREE.Mesh(skiRigGeo(0x1fa6d0), m), bm = new THREE.Mesh(bikeRigGeo(), m); sm.castShadow = bm.castShadow = true;
+  skiRig.add(sm); bikeRig.add(bm);
+  for (const r of [skiRig, bikeRig]) { r.rotation.order = "YXZ"; r.visible = false; scene.add(r); }
 }
 const SKI_KINDS = ["chair", "surface", "belt"];
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function toggleSkis() {
   if (mode !== "fps") return toast("Passe en vue à pied (C) pour enfiler tes skis.");
   if (ride) return toast("Impossible de changer de matériel à bord.");
-  if (season === "ete" && !skis) return toast("Pas de neige en été : pas de skis !");
-  skis = !skis; vel.x = vel.z = 0;
+  skis = !skis; vel.x = vel.z = 0;                                          // « skis » = équipement enfilé : skis en hiver, vélo en été
+  if (season === "ete") return toast(skis ? "Vélo enfourché : Z pédaler · Q/D tourner · S freiner · Maj sprint." : "Vélo rangé.");
   toast(skis ? "Skis chaussés : Z bâtons · Q/D virage · S chasse-neige · Maj position de vitesse." : "Skis retirés.");
 }
 function updateSkis() {
   const seated = ride && ride.l.T.kind === "chair";
-  skiRig.visible = skis && (!ride || SKI_KINDS.includes(ride.l.T.kind));
-  if (!skiRig.visible) return;
+  const bk = season === "ete";
+  skiRig.visible = skis && !bk && (!ride || SKI_KINDS.includes(ride.l.T.kind)); bikeRig.visible = skis && bk && !ride;
+  if (!skiRig.visible && !bikeRig.visible) return;
   const yaw = camera.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-  skiRig.position.set(camera.position.x, camera.position.y - (seated ? 1.8 : 1.7), camera.position.z);
   const tilt = seated ? 0.25 : Math.atan2(height(camera.position.x + fx * 0.9, camera.position.z + fz * 0.9) - height(camera.position.x - fx * 0.9, camera.position.z - fz * 0.9), 1.8);
+  if (bk) { bikeRig.position.set(camera.position.x + Math.sin(yaw) * 0.12, camera.position.y - 1.5, camera.position.z + Math.cos(yaw) * 0.12); bikeRig.rotation.set(tilt, yaw, -ski.roll * 2); return; }
+  skiRig.position.set(camera.position.x, camera.position.y - (seated ? 1.8 : 1.7), camera.position.z);
   skiRig.rotation.set(tilt, yaw, 0);
 }
 function nearby() {
@@ -1076,7 +1073,7 @@ function tryBoard() {
   if (mode !== "fps" || ride || overlayOpen()) return;
   const { st } = nearby();
   if (!st) return toast("Va dans la gare de départ d'une remontée pour embarquer.");
-  if (SKI_KINDS.includes(st.T.kind) && !skis) return toast("Enfile d'abord tes skis (K).");
+  if (SKI_KINDS.includes(st.T.kind) && !skis) return toast(season === "ete" ? "Enfourche d'abord ton vélo (K)." : "Enfile d'abord tes skis (K).");
   const r = st.boardAt(player.x, player.z);
   if (!r.o) return toast(r.why);
   fwd.set(0, 0, 1).applyQuaternion(r.o.g.quaternion);
@@ -1103,11 +1100,11 @@ let lastPrompt = "", lastState = "";
 function updatePrompt() {
   let t = "", st = "Vue aérienne";
   if (playing && mode === "fps") {
-    st = ride ? `À bord · ${ride.l.name}` : skis ? `Skis · ${skiKmh()} km/h` : "À pied";
+    st = ride ? `À bord · ${ride.l.name}` : skis ? `${season === "ete" ? "Vélo" : "Skis"} · ${skiKmh()} km/h` : "À pied";
     if (!build && !ride && !consoleOpen && !overlayOpen()) {
       const { con, st: sta } = nearby(), parts = [];
       if (con) parts.push(`${TOUCH ? "🎛 Pupitre" : "E : pupitre de commande"} ${con.name}`);
-      if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !skis ? (TOUCH ? "⛷ Enfile tes skis" : "K : enfiler les skis") : `${TOUCH ? "🚡 Embarquer" : "B : embarquer"} (${sta.name})`);
+      if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !skis ? (season === "ete" ? (TOUCH ? "🚲 Enfourche ton vélo" : "K : enfourcher le vélo") : TOUCH ? "⛷ Enfile tes skis" : "K : enfiler les skis") : `${TOUCH ? "🚡 Embarquer" : "B : embarquer"} (${sta.name})`);
       t = parts.join("   ·   ");
     }
   }
@@ -1273,7 +1270,7 @@ function setSeason(n, instant) {
   if (fx) fx.summer = n === "ete";
   if (fleet) fleet.summer = n === "ete";
   refreshEq(); updateEquip();
-  if (n === "ete") skis = false;
+  skis = false;
   const ete = n === "ete";
   $("t-season").textContent = ete ? "☀ Été" : "❄ Hiver";
   weatherUI();
