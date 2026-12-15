@@ -599,8 +599,8 @@ function askName(title, cur, cb) {
 function setPisteName(p, n) { p.name = n; p.custom = true; }
 function renamePiste(p) { askName("Nom de la piste", p.name, (n) => { setPisteName(p, n); refreshPistes(); updateEquip?.(); }); }
 function setLiftClosed(l, v) {
-  l.closed = !!v; if (v) { if (l.running) audio.sfx("stop"); l.running = false; }
-  toast(v ? `⛔ ${l.name} fermée : plus de skieurs.` : `✅ ${l.name} rouverte : tu peux la redémarrer.`); lastSig = ""; refreshUI();
+  l.closed = !!v;                                       // fermée au public : elle peut tourner (essais, damage…) mais aucun skieur ne l'utilise
+  toast(v ? `⛔ ${l.name} fermée au public : elle peut tourner, mais sans clients.` : `✅ ${l.name} rouverte aux skieurs.`); lastSig = ""; refreshUI();
 }
 let lpX = null;
 {
@@ -900,7 +900,7 @@ function refreshUI() {
   const l = selected; if (!l) return;
   const T = l.T, fixedKind = T.kind === "tram" || T.kind === "funi" || T.kind === "belt";
   $("lp-name").style.cursor = "pointer"; $("lp-name").title = "Cliquer pour renommer"; $("lp-name").onclick = () => renameLift(l);
-  if (lpX) lpX.cl.textContent = l.closed ? "✅ Rouvrir" : "⛔ Fermer";
+  if (lpX) lpX.cl.textContent = l.closed ? "✅ Rouvrir au public" : "⛔ Fermer au public";
   $("lp-name").textContent = l.name; $("lp-type").textContent = T.label; $("lp-status").textContent = l.status;
   $("lp-detach").textContent = fixedKind ? "Sans objet" : T.detach ? "Oui (débrayable)" : "Non (pinces fixes)";
   $("lp-len").textContent = Math.round(l.L) + " m";
@@ -925,7 +925,7 @@ function refreshUI() {
 }
 setInterval(refreshUI, 250);
 
-$("lp-start").onclick = () => { if (!selected) return; if (selected.closed) return toast(selected.name + " est fermée : rouvre-la d'abord."); if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
+$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
 function repairDone(l) { l.repairing = false; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); l.emergency = false; l.running = false; }
@@ -1131,7 +1131,7 @@ function startGame(data, kind) {
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { const q = lifts[lifts.length - 1]; q.closed = true; q.running = false; } }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); }
   for (const [t, x, z, y, on, pp, cl, nmq] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (cl) setEqClosed(ne, true); } }
   refreshPistes(); refreshUI();
