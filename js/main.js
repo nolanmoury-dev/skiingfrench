@@ -1,7 +1,7 @@
 import { Fleet, makeBuilding, isBuilding, BUILDINGS } from "./fleet.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { Lift, TYPES } from "./lifts.js";
+import { Lift, TYPES, lifthooks } from "./lifts.js";
 import { makeProp } from "./props.js";
 import { Effects } from "./effects.js";
 import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
@@ -594,7 +594,7 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.add("hidden"), 3500);
 }
 /* ---------- Économie ---------- */
-const audio = new GameAudio();
+const audio = new GameAudio(); lifthooks.clack = (x, y, z, v) => audio.clack(x, y, z, v);
 const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45 };
 const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
