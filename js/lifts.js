@@ -526,7 +526,7 @@ export class Lift {
 
   get status() {
     if (this.building) return "En construction";
-    if (this.closed) return "⛔ Fermée";
+    if (this.closed) return this.running && !this.emergency ? "⛔ Fermée au public (tourne à vide)" : "⛔ Fermée au public";
     if (this.repairing) return "Réparation en cours (camions sur place)";
     if (this.fault) return "Panne : " + this.fault;
     if (this.emergency) return this.v > 0.01 ? "Arrêt d'urgence (freinage)" : "Arrêt d'urgence";
