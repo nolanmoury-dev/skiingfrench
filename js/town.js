@@ -197,7 +197,7 @@ export class Traffic {
     Object.assign(this, { scene, h, road, skiers, level, stops: [], veh: [], incoming: 0, carry: 0 });
     this.group = new THREE.Group(); scene.add(this.group);
   }
-  get capacity() { return this.stops.reduce((s, q) => s + q.S.cap, 0); }
+  get capacity() { return this.stops.reduce((s, q) => s + (q.e.closed ? 0 : q.S.cap), 0); }
   addStop(e) {
     const S = STOPS[e.type], r = this.road.near(e.x, e.z);
     const st = { e, S, type: e.type, r, sgn: r.sd >= 0 ? 1 : -1, bus: null, last: -99, waiting: 0, wsince: 0, q: [], cars: new Array(PARK_SLOTS.length * (S.floors || 1)).fill(null) };
@@ -250,6 +250,7 @@ export class Traffic {
     const take = (n) => { const u = Math.min(n, base); base -= u; ex -= n - u; };
     if (live && base + ex > 3) for (const st of this.stops) {
       if (base + ex <= 3) break;
+      if (st.e.closed) continue;                                   // arrêt / parking fermé : plus personne n'arrive
       if (st.S.kind === "bus" && !st.bus && min - st.last >= (ex > 0 ? 1 : 3)) { const n = Math.min(st.S.cap, base + ex); this.sendBus(st, n); take(n); }
       else if (st.S.kind === "car" && min - st.last >= (ex > 0 ? 0.2 : 0.6)) { const f = st.cars.findIndex((c) => !c); if (f >= 0) { const n = Math.min(3, base + ex); this.sendCar(st, n, f); take(n); } }
     }
