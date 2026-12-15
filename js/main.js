@@ -598,6 +598,20 @@ function askName(title, cur, cb) {
 }
 function setPisteName(p, n) { p.name = n; p.custom = true; }
 function renamePiste(p) { askName("Nom de la piste", p.name, (n) => { setPisteName(p, n); refreshPistes(); updateEquip?.(); }); }
+function setLiftClosed(l, v) {
+  l.closed = !!v; if (v) { if (l.running) audio.sfx("stop"); l.running = false; }
+  toast(v ? `⛔ ${l.name} fermée : plus de skieurs.` : `✅ ${l.name} rouverte : tu peux la redémarrer.`); lastSig = ""; refreshUI();
+}
+let lpX = null;
+{
+  const lp = $("liftpanel");
+  if (lp) {
+    const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:8px";
+    const rn = document.createElement("button"); rn.className = "btn mini"; rn.textContent = "✎ Renommer"; rn.onclick = () => selected && renameLift(selected);
+    const cl = document.createElement("button"); cl.className = "btn mini"; cl.onclick = () => selected && setLiftClosed(selected, !selected.closed);
+    row.append(rn, cl); lp.append(row); lpX = { cl };
+  }
+}
 function renameLift(l) { askName("Nom de la remontée", l.name, (n) => { l.setName(n); lastSig = ""; refreshUI(); }); }
 function refreshPistes() {
   const box = $("piste-list"); box.replaceChildren();
@@ -838,6 +852,7 @@ function refreshUI() {
   const l = selected; if (!l) return;
   const T = l.T, fixedKind = T.kind === "tram" || T.kind === "funi" || T.kind === "belt";
   $("lp-name").style.cursor = "pointer"; $("lp-name").title = "Cliquer pour renommer"; $("lp-name").onclick = () => renameLift(l);
+  if (lpX) lpX.cl.textContent = l.closed ? "✅ Rouvrir" : "⛔ Fermer";
   $("lp-name").textContent = l.name; $("lp-type").textContent = T.label; $("lp-status").textContent = l.status;
   $("lp-detach").textContent = fixedKind ? "Sans objet" : T.detach ? "Oui (débrayable)" : "Non (pinces fixes)";
   $("lp-len").textContent = Math.round(l.L) + " m";
@@ -862,7 +877,7 @@ function refreshUI() {
 }
 setInterval(refreshUI, 250);
 
-$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
+$("lp-start").onclick = () => { if (!selected) return; if (selected.closed) return toast(selected.name + " est fermée : rouvre-la d'abord."); if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
 function repairDone(l) { l.repairing = false; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); l.emergency = false; l.running = false; }
@@ -1056,6 +1071,7 @@ function updatePrompt() {
 /* ---------- Interface ---------- */
 const menu = $("menu"), hud = $("hud");
 function startGame(data, kind) {
+  if (!unlocked) { showGate(); return; }              // pas de partie sans le code d'accès (redemandé à chaque chargement)
   bg = false; if (intro) endIntro(true);
   sandbox = data ? !!data.sb : kind === "sb"; Object.assign(sbo, { free: false, nocost: false, safe: false, hold: false, crowd: 1 }, (data && data.sb) || {}); sandboxUI();
   curSlot = data?.__slot && data.__slot !== "auto" ? data.__slot : curSlot; $("save-slot").value = curSlot;
@@ -1067,7 +1083,7 @@ function startGame(data, kind) {
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { const q = lifts[lifts.length - 1]; q.closed = true; q.running = false; } }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); }
   for (const [t, x, z, y, on, pp, cl, nmq] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (cl) setEqClosed(ne, true); } }
   refreshPistes(); refreshUI();
@@ -1813,8 +1829,8 @@ function courseDialog(pts) {
 
 /* ---------- Bêta : code d'accès anticipé (popup impossible à fermer) ---------- */
 const ACCESS_CODE = "42460", ACCESS_KEY = "sf_beta_ok";
-var unlocked = false, gateEl = null;
-try { unlocked = localStorage.getItem(ACCESS_KEY) === "1"; } catch {}
+var unlocked = false, gateEl = null;          // le code est redemandé à chaque chargement de la page (rien n'est mémorisé)
+try { localStorage.removeItem(ACCESS_KEY); } catch {}
 function showGate() {
   if (unlocked || gateEl) return;
   const ov = (gateEl = document.createElement("div")); ov.style.cssText = "position:fixed;inset:0;z-index:300;background:rgba(5,10,18,.86);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:16px";
@@ -1825,7 +1841,7 @@ function showGate() {
   const go = document.createElement("button"); go.textContent = "Valider"; go.style.cssText = "width:100%;padding:12px;border:0;border-radius:10px;background:#2a8d3f;color:#fff;font:700 16px system-ui;cursor:pointer";
   const kd = (e) => { if (e.target !== inp) { e.preventDefault(); e.stopPropagation(); } };
   const check = () => {
-    if (inp.value.trim() === ACCESS_CODE) { unlocked = true; try { localStorage.setItem(ACCESS_KEY, "1"); } catch {} removeEventListener("keydown", kd, true); ov.remove(); gateEl = null; toast("✅ Accès anticipé validé. Bon jeu !"); audio.sfx("cash"); }
+    if (inp.value.trim() === ACCESS_CODE) { unlocked = true; removeEventListener("keydown", kd, true); ov.remove(); gateEl = null; toast("✅ Accès anticipé validé. Bon jeu !"); audio.sfx("cash"); }
     else { err.textContent = "Code incorrect. Réessaie."; inp.select(); audio.sfx("error"); }
   };
   inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") check(); }); go.onclick = check;
