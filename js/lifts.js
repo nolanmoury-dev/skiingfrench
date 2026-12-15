@@ -58,6 +58,32 @@ function pmesh(set, name, m, centered) {
   if (centered) o.position.copy(p.c); o.castShadow = true; return o;
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
+/* ---- Pylône de télésiège réaliste : un seul maillage fusionné (couleurs par sommet) + galets qui tournent ---- */
+export const lifthooks = { clack: null };                 // appelé quand un véhicule passe sur un pylône : (x, y, z, vitesse m/s)
+const PYM = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.5, side: THREE.DoubleSide });
+function mergeParts(parts) {
+  const gs = parts.map(({ g }) => (g.index ? g.toNonIndexed() : g)); let n = 0; for (const g of gs) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color(); let o = 0;
+  gs.forEach((g, i) => {
+    const k = g.attributes.position.count; pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); c.set(parts[i].col);
+    for (let j = 0; j < k; j++) { col[(o + j) * 3] = c.r; col[(o + j) * 3 + 1] = c.g; col[(o + j) * 3 + 2] = c.b; } o += k;
+  });
+  const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.BufferAttribute(pos, 3)); out.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); out.setAttribute("color", new THREE.BufferAttribute(col, 3)); return out;
+}
+const gBox = (w, h, d, x, y, z, col) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return { g, col }; };
+const gCyl = (r0, r1, h, x, y, z, col, seg = 16) => { const g = new THREE.CylinderGeometry(r1, r0, h, seg); g.translate(x, y, z); return { g, col }; };
+function gBar(a, b, t, col) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), g = new THREE.BoxGeometry(t, d.length(), t);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); return { g, col };
+}
+let _SHG = null;
+function sheaveGeo() {                                    // galet : bandage noir, moyeu clair, 3 bras (on voit qu'il tourne)
+  if (_SHG) return _SHG; const parts = [], cylX = (r, w, col) => { const g = new THREE.CylinderGeometry(r, r, w, 20); g.rotateZ(Math.PI / 2); return { g, col }; };
+  parts.push(cylX(0.22, 0.1, 0x1b1d22), cylX(0.14, 0.118, 0xcfd6de));
+  for (let k = 0; k < 3; k++) { const g = new THREE.BoxGeometry(0.126, 0.27, 0.035); g.rotateX((k * Math.PI) / 3); parts.push({ g, col: 0x3a3f47 }); }
+  return (_SHG = mergeParts(parts));
+}
+
 const pbox = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(BOXG, m); o.scale.set(w, h, d); o.position.set(x, y, z); o.castShadow = true; return o; };
 
 const sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
@@ -246,15 +272,43 @@ export class Lift {
   }
 
 
-  /* ---- Pylône fourni : mât étiré à la hauteur voulue, balanciers et galets sous le câble ---- */
+  /* ---- Pylône : fût conique galvanisé avec échelle, plateforme à garde-corps, balanciers à 8 galets sous chaque câble ---- */
   pylon(g, H) {
-    const T = this.T, dy = H - 8.77, topY = 8 + dy, sy = Math.max(0.3, (topY - 0.3) / 7.7);       // le câble repose sur les galets (y = 8,77)
-    const mast = pmesh("pilon", "Fut_Mat", PM.steel); mast.scale.y = sy; mast.position.y = 0.3 - 0.3 * sy;
-    mast.userData.lift = this; this.pick.push(mast);
-    const top = new THREE.Group(); top.position.y = dy; top.scale.x = T.gap / 2 / 1.55;           // largeur adaptée à l'écartement des câbles
-    top.add(pmesh("pilon", "Fut_Plateforme", PM.steel), pmesh("pilon", "Traverse_Superieure", PM.steel), pmesh("pilon", "Balancier_L_Montee", PM.dark), pmesh("pilon", "Balancier_R_Descente", PM.dark));
-    for (const n of PARTS.pilon.map((x) => x[0]).filter((n) => n.startsWith("Galet"))) { const o = pmesh("pilon", n, PM.rubber, true); top.add(o); this.spin.push({ o, a: "x", k: 1 / 0.22 }); }
-    g.add(mast, pmesh("pilon", "Pylone_Root_Socle", PM.dark), top);
+    const hw = this.T.gap / 2, top = H, hm = Math.max(2.2, top - 1.9), S = 0xb7bec7, D = 0x474d57, G = 0x8c939d, parts = []; g.userData.H = H;
+    parts.push(gBox(1.8, 0.24, 1.8, 0, 0.12, 0, 0x9a9fa6), gCyl(0.6, 0.6, 0.34, 0, 0.41, 0, 0x7b828b, 18), gCyl(0.5, 0.33, hm - 0.55, 0, 0.55 + (hm - 0.55) / 2, 0, S, 20));
+    if (hm > 2.4) {                                       // échelle fixée sur la face côté ligne, qui suit la conicité du fût
+      const zAt = (y) => -(0.64 - (0.2 * (y - 0.9)) / Math.max(1, top - 1.55 - 0.9)), y1 = top - 1.55;
+      for (const x of [-0.2, 0.2]) parts.push(gBar([x, 0.9, zAt(0.9)], [x, y1, zAt(y1)], 0.045, G));
+      for (let y = 1.1; y < y1; y += 0.34) parts.push(gBox(0.44, 0.035, 0.035, 0, y, zAt(y), G));
+    }
+    const W = 2 * hw + 2.8;                               // plateforme de tête : traverse, caillebotis, garde-corps, haubans
+    parts.push(gBox(W + 0.4, 0.34, 0.34, 0, top - 1.75, 0, S), gBox(W, 0.07, 1.7, 0, top - 1.55, 0, D), gBar([0, hm - 0.6, 0], [W / 2, top - 1.75, 0], 0.07, S), gBar([0, hm - 0.6, 0], [-W / 2, top - 1.75, 0], 0.07, S));
+    for (const z of [-0.85, 0.85]) { parts.push(gBox(W, 0.04, 0.04, 0, top - 0.55, z, G), gBox(W, 0.04, 0.04, 0, top - 1.0, z, G)); for (let x = -W / 2; x <= W / 2 + 0.01; x += W / 4) parts.push(gBox(0.05, 1.0, 0.05, x, top - 1.05, z, G)); }
+    for (const x of [-W / 2, W / 2]) parts.push(gBox(0.04, 0.04, 1.7, x, top - 0.55, 0, G));
+    for (const s of [-1, 1]) {                            // un balancier sous chaque câble : poutre excentrée vers l'extérieur, flasque, passerelle
+      const bx = s * (hw + 0.22);
+      parts.push(gBox(0.14, 0.14, 3.3, bx, top - 0.62, 0, D), gBox(0.16, 0.95, 0.16, bx, top - 1.1, 0, D), gBox(0.03, 0.4, 3.3, s * (hw + 0.1), top - 0.42, 0, D), gBox(0.7, 0.05, 3.3, s * (hw + 1.0), top - 1.3, 0, D), gBox(0.04, 0.04, 3.3, s * (hw + 1.32), top - 0.5, 0, G));
+      for (const z of [-1.62, 0, 1.62]) parts.push(gBox(0.04, 0.85, 0.04, s * (hw + 1.32), top - 0.88, z, G));
+    }
+    const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
+    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {  // 8 galets par câble ; le câble de montée (x local < 0) avance vers +z, celui de descente vers -z
+      const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * hw, top - 0.22, (i - 3.5) * 0.4); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
+    }
+  }
+
+  /* « tac-tac-tac » : un véhicule franchit un pylône (position relevée à l'image précédente) */
+  passTick() {
+    if (!lifthooks.clack || !this.pyl.length || this.v < 0.03 || this.brk || this.building) return;
+    const lim = this.T.gap / 2 + 1.5, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), sp = this.T.speed * this.v;
+    for (const o of this.veh) {
+      if ((o.st && o.st !== "line") || o.fall) { o.pd = null; continue; }
+      const p = o.g.position; if (!o.pd || o.pd.length !== this.pyl.length) o.pd = new Float32Array(this.pyl.length);
+      for (let i = 0; i < this.pyl.length; i++) {
+        const q = this.pyl[i], H = q.userData.H; if (!H) continue;
+        const dx = p.x - q.position.x, dz = p.z - q.position.z, a = dx * sy + dz * cy, l = dx * cy - dz * sy, prev = o.pd[i]; o.pd[i] = a;
+        if (prev !== 0 && Math.abs(a) < 6 && Math.abs(prev) < 6 && prev < 0 !== a < 0 && Math.abs(l) < lim) lifthooks.clack(q.position.x, q.position.y + H, q.position.z, sp);
+      }
+    }
   }
 
   /* ---- Gare fournie : quai, toit sur poteaux, poulie, pneus d'entraînement (gare débrayable) ---- */
@@ -483,7 +537,7 @@ export class Lift {
   }
 
   update(dt, time) {
-    if (this.brk) this.brkStep(dt);
+    if (this.brk) this.brkStep(dt); else this.passTick();
     const { T, L } = this, k = T.kind, target = this.running && !this.emergency ? this.speedPct / 100 : 0;
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
