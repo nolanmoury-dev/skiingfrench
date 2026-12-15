@@ -71,6 +71,8 @@ export const STOPS = {
   gare_routiere: { label: "🚌 Gare routière", cap: 80, hw: 19, hd: 4.4, kind: "bus" },
   parking: { label: "🅿️ Parking", cap: 60, hw: 19, hd: 10, kind: "car" },
 };
+const FLOOR_H = 4.2, RAMP_X = 18, LANE_Z = 10.5, RAMP_L = 36;           // parkings à étages : hauteur d'un niveau, rampes empilées en hélice le long de la façade
+for (const n of [3, 4, 5]) STOPS["parking" + n] = { label: `🏢 Parking ${n} étages`, cap: 60 * n, hw: 23, hd: 12.5, kind: "car", floors: n };
 export const isStop = (t) => t in STOPS;
 export const PARK_SLOTS = (() => { const s = []; for (const row of [-1, 1]) for (let i = 0; i < 10; i++) s.push({ x: -14.4 + i * 3.2, z: row * 5.6, yaw: row > 0 ? PI : 0 }); return s; })();   // places (repère local)
 
@@ -91,6 +93,8 @@ export function makeStop(type) {
     box(g, 5, 3, 3, 0xe9eef5, -13.5, 1.5, -2.6); box(g, 4.2, 0.9, 0.06, 0, 0, 0, 0, glassM()).position.set(-13.5, 1.9, -1.05);
     const l = label("GARE ROUTIÈRE", 9, 1.1, "#1f6bd1"); l.position.set(0, 4.85, 2.45); g.add(l);
     for (let i = 0; i < 3; i++) { box(g, 3.4, 0.1, 0.9, 0xe8821a, -4 + i * 8, 0.55, -2.8); const n = label("QUAI " + (i + 1), 2.4, 0.6, "#0f2a5c"); n.position.set(-4 + i * 8, 3.4, -1.55); g.add(n); }
+  } else if (S.floors) {
+    makeGarage(g, S);
   } else {
     box(g, 40, 0.3, 22, 0x4a4f58, 0, -0.14, 0);
     const c = document.createElement("canvas"); c.width = 1024; c.height = 560; const x = c.getContext("2d"); x.fillStyle = "#4a4f58"; x.fillRect(0, 0, 1024, 560); x.strokeStyle = "#f3f1e2"; x.lineWidth = 5;
@@ -101,6 +105,37 @@ export function makeStop(type) {
     for (const x2 of [-14, 0, 14]) { box(g, 0.14, 6, 0.14, 0x23272e, x2, 3, 0); box(g, 0.8, 0.2, 0.5, 0xfff2c0, x2, 6.05, 0); }
   }
   g.userData.S = S; return g;
+}
+/* Parking à étages : dalles empilées, rampes en hélice côté route (+z), places identiques à chaque niveau */
+function slotPlane(opaque) {
+  const W = 1024, H = opaque ? 560 : 420, c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+  if (opaque) { x.fillStyle = "#4a4f58"; x.fillRect(0, 0, W, H); } x.strokeStyle = "#f3f1e2"; x.lineWidth = 5;
+  const dz = opaque ? 22 : 16.4;
+  for (const s of PARK_SLOTS) { const px = ((s.x + 20) / 40) * W, pz = ((s.z + dz / 2) / dz) * H, w = (3.2 / 40) * W, d = (5 / dz) * H; x.strokeRect(px - w / 2, pz - d / 2, w, d); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(40, dz), new THREE.MeshBasicMaterial({ map: t, transparent: !opaque })); m.rotation.x = -PI / 2; return m;
+}
+const rampEnd = (k) => (k % 2 === 0 ? -RAMP_X : RAMP_X);           // rampe k (du niveau k au niveau k+1) : paire = monte de +x vers -x, impaire = inverse
+function makeGarage(g, S) {
+  const N = S.floors, FH = FLOOR_H, top = N * FH, conc = 0x8b919b, dark = 0x4a4f58;
+  box(g, 44, 0.3, 25, dark, 0, -0.14, 0);
+  const gp = slotPlane(true); gp.position.y = 0.02; gp.position.z = -1; g.add(gp);
+  for (let f = 1; f < N; f++) {
+    box(g, 44, 0.4, 21, conc, 0, f * FH - 0.2, -2);
+    const p = slotPlane(false); p.position.set(0, f * FH + 0.03, 0); g.add(p);
+    box(g, 44, 0.9, 0.3, 0xa9afb8, 0, f * FH + 0.45, -12.5); box(g, 0.3, 0.9, 21, 0xa9afb8, -22, f * FH + 0.45, -2); box(g, 0.3, 0.9, 21, 0xa9afb8, 22, f * FH + 0.45, -2);
+    box(g, 7, 0.4, 4, conc, -rampEnd(f - 1), f * FH - 0.2, LANE_Z);                                      // palier où la rampe aboutit
+  }
+  const ang = Math.atan2(FH, RAMP_L), len = Math.hypot(RAMP_L, FH);
+  for (let k = 0; k < N - 1; k++) {
+    const sg = k % 2 === 0 ? -1 : 1;
+    box(g, len, 0.35, 3.6, 0x555b66, 0, (k + 0.5) * FH - 0.18, LANE_Z).rotation.z = sg * ang;
+    box(g, len, 0.7, 0.2, 0xa9afb8, 0, (k + 0.5) * FH + 0.2, LANE_Z + 1.9).rotation.z = sg * ang;
+  }
+  for (const x of [-20, -7, 7, 20]) for (const z of [-11.5, 7.5]) box(g, 0.6, top, 0.6, conc, x, top / 2, z);
+  box(g, 44.4, 0.5, 0.4, 0x1f6bd1, 0, top + 0.25, -12.5);
+  const l = label(`PARKING ${N} ÉTAGES`, 9, 1.1, "#1f6bd1"); l.position.set(0, top + 1.3, 8.75); g.add(l);
+  for (const x of [-RAMP_X - 3, 0, RAMP_X + 3]) { box(g, 0.14, 3, 0.14, 0x23272e, x, top + 1.5, 8.5); box(g, 0.8, 0.2, 0.5, 0xfff2c0, x, top + 3.05, 8.5); }
 }
 export function makeCrosswalk(roadW) {
   const g = new THREE.Group(), n = 9, L = roadW + 2.4;
@@ -165,8 +200,8 @@ export class Traffic {
   get capacity() { return this.stops.reduce((s, q) => s + q.S.cap, 0); }
   addStop(e) {
     const S = STOPS[e.type], r = this.road.near(e.x, e.z);
-    const st = { e, S, type: e.type, r, sgn: r.sd >= 0 ? 1 : -1, bus: null, last: -99, waiting: 0, wsince: 0, q: [], cars: new Array(PARK_SLOTS.length).fill(null) };
-    st.pad = this.level?.(e.x, e.z, e.yaw, S.hw + 1, S.hd + 4, this.h(r.px, r.pz));   // plateforme à la hauteur de la route, cour d'entrée comprise
+    const st = { e, S, type: e.type, r, sgn: r.sd >= 0 ? 1 : -1, bus: null, last: -99, waiting: 0, wsince: 0, q: [], cars: new Array(PARK_SLOTS.length * (S.floors || 1)).fill(null) };
+    st.pad = this.level?.(e.x, e.z, e.yaw, S.hw + 1, S.hd + 2, this.h(r.px, r.pz));   // plateforme à la hauteur de la route, cour d'entrée comprise
     st.floor = (st.pad ? st.pad.y : this.h(e.x, e.z)) + 0.05; e.o.position.y = st.floor;
     e.stop = st; this.stops.push(st); return st;
   }
@@ -178,7 +213,7 @@ export class Traffic {
   local(st, lx, lz) { const c = Math.cos(st.e.yaw), s = Math.sin(st.e.yaw); return { x: st.e.x + lx * c + lz * s, z: st.e.z - lx * s + lz * c }; }
   exitPoint(s) {                                                  // où partent les skieurs en fin de journée
     let best = null, bd = 1e9; for (const st of this.stops) { const d = Math.hypot(st.e.x - s.x, st.e.z - s.z); if (d < bd) { bd = d; best = st; } }
-    if (!best) return null; const p = this.local(best, 0, best.type === "parking" ? 0 : 1.2); p.st = best; return p;
+    if (!best) return null; const p = this.local(best, 0, best.S.kind === "car" ? 0 : 1.2); p.st = best; return p;
   }
   board(st, s) { if (!st.q.length) st.wsince = this.min; st.q.push(s); st.waiting = st.q.length; }
   pop(st, v) { const s = st.q.shift(); st.waiting = st.q.length; if (!s) return false; s.st = "tobus"; s.tgt = v; v.pend = (v.pend || 0) + 1; return true; }                // un skieur attend le bus / sa voiture au départ
@@ -194,9 +229,18 @@ export class Traffic {
     this.group.add(m); const v = { m, stop: st, kind: "car", s: v0, v: 0, st: "in", n, slot, t: 0, lane: st.sgn * 2.4, incoming: n, x: 0, z: 0, hd: 0, wp: [], leaveAt: this.skiers.sched.close + rnd(100, 130) };
     st.cars[slot] = v; this.veh.push(v); this.incoming += n; st.last = this.min;
   }
+  /* trajet d'entrée jusqu'au niveau F (point d'arrivée = allée centrale) : cour → pied de rampe → rampes en hélice → allée ; y = altitude locale */
+  climb(st, F) {
+    const S = st.S, P = (lx, lz, y = 0) => Object.assign(this.local(st, lx, lz), { y });
+    if (!S.floors || F === 0) return [P(S.floors ? -14 : 0, S.hd + 2)];
+    const w = [P(RAMP_X, S.hd + 2), P(RAMP_X, LANE_Z, 0)];
+    for (let k = 0; k < F; k++) w.push(P(rampEnd(k), LANE_Z, (k + 1) * FLOOR_H));
+    w.push(P(rampEnd(F - 1), 0, F * FLOOR_H));
+    return w;
+  }
   place(v, x, z, hd, dt) {
     const y = this.h(x, z), f = this.h(x + Math.sin(hd) * 2, z + Math.cos(hd) * 2), b = this.h(x - Math.sin(hd) * 2, z - Math.cos(hd) * 2);
-    v.m.position.set(x, y, z); v.m.rotation.set(-Math.atan2(f - b, 4), hd, 0, "YXZ"); v.x = x; v.z = z; v.hd = hd;
+    v.m.position.set(x, y + (v.yo || 0), z); v.m.rotation.set(-Math.atan2(f - b, 4) - (v.pt || 0), hd, 0, "YXZ"); v.x = x; v.z = z; v.hd = hd;
   }
   update(dt, min) {
     this.min = min; const sk = this.skiers, { open, close } = sk.sched;
@@ -226,19 +270,21 @@ export class Traffic {
         } else { v.v += (22 - v.v) * Math.min(1, dt * 0.8); v.s += v.v * dt; if (v.s > this.road.len + 30) { this.group.remove(v.m); this.veh.splice(i, 1); st.bus = null; continue; } }
         const p = this.road.at(v.s, v.lane); this.place(v, p.x, p.z, Math.atan2(p.tx, p.tz), dt);
       } else {
-        const slot = PARK_SLOTS[v.slot];
+        const nS = PARK_SLOTS.length, slot = PARK_SLOTS[v.slot % nS], F = Math.floor(v.slot / nS), FY = F * FLOOR_H;
         if (v.st === "in") {
           const dist = r.s - 14 - v.s; v.v += (clamp(dist * 0.5, 4, 26) - v.v) * Math.min(1, dt * 1.6); v.s += v.v * dt;
           const p = this.road.at(v.s, v.lane); this.place(v, p.x, p.z, Math.atan2(p.tx, p.tz), dt);
-          if (dist < 0.5) { const q = this.road.at(r.s, v.lane), e1 = this.local(st, 0, STOPS.parking.hd + 2), a = this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5), sp = this.local(st, slot.x, slot.z); v.wp = [e1, a, sp]; v.st = "park"; v.v = 0; v.x = q.x; v.z = q.z; v.hd = Math.atan2(p.tx, p.tz); }
+          if (dist < 0.5) { const q = this.road.at(r.s, v.lane), a = Object.assign(this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5), { y: FY }), sp = Object.assign(this.local(st, slot.x, slot.z), { y: FY }); v.wp = [...this.climb(st, F), a, sp]; v.cw = null; v.yo = 0; v.pt = 0; v.st = "park"; v.v = 0; v.x = q.x; v.z = q.z; v.hd = Math.atan2(p.tx, p.tz); }
         } else if (v.st === "park" || v.st === "away") {
           const w = v.wp[0];
-          if (w) { const dx = w.x - v.x, dz = w.z - v.z, d = Math.hypot(dx, dz); v.hd += clamp(wrap(Math.atan2(dx, dz) - v.hd), -2.4 * dt, 2.4 * dt); const sp = clamp(d * 1.2, 2, 7); v.x += Math.sin(v.hd) * sp * dt; v.z += Math.cos(v.hd) * sp * dt; if (d < 1) v.wp.shift(); }
-          else if (v.st === "park") { v.st = "parked"; v.t = 0; v.hd = st.e.yaw + slot.yaw; for (let k = 0; k < v.n; k++) { this.incoming--; const sp = this.local(st, slot.x + rnd(-1.4, 1.4), slot.z + (slot.z > 0 ? -3.2 : 3.2)); sk.arrive(sp.x, sp.z); } v.incoming = 0; v.n = 3; this.onIncome?.("Parking", 6); }
-          else { v.st = "out"; v.v = 6; v.s = r.s - 14; }
+          if (w) { const dx = w.x - v.x, dz = w.z - v.z, d = Math.hypot(dx, dz);
+            if (v.cw !== w) { v.cw = w; v.y0 = v.yo || 0; v.l0 = Math.max(0.5, d); v.pt = Math.atan2((w.y || 0) - v.y0, v.l0); }       // altitude : interpolée linéairement le long du segment
+            v.yo = lerp(v.y0, w.y || 0, clamp(1 - d / v.l0, 0, 1)); v.hd += clamp(wrap(Math.atan2(dx, dz) - v.hd), -2.4 * dt, 2.4 * dt); const sp = clamp(d * 1.2, 2, 7); v.x += Math.sin(v.hd) * sp * dt; v.z += Math.cos(v.hd) * sp * dt; if (d < 1) { v.yo = w.y || 0; v.wp.shift(); } }
+          else if (v.st === "park") { v.st = "parked"; v.t = 0; v.pt = 0; v.yo = FY; v.hd = st.e.yaw + slot.yaw; for (let k = 0; k < v.n; k++) { this.incoming--; const sp = F ? this.local(st, rnd(-8, 8), 0) : this.local(st, slot.x + rnd(-1.4, 1.4), slot.z + (slot.z > 0 ? -3.2 : 3.2)); sk.arrive(sp.x, sp.z); } v.incoming = 0; v.n = 3; this.onIncome?.("Parking", 6); }
+          else { v.st = "out"; v.v = 6; v.s = r.s - 14; v.yo = 0; v.pt = 0; }
           this.place(v, v.x, v.z, v.hd, dt);
         } else if (v.st === "parked") { v.t += dt; if (!v.go && st.q.length && v.t > 3) { v.go = true; for (let k = 0; k < 3; k++) this.pop(st, v); }
-          if ((v.go && !(v.pend > 0)) || min >= v.leaveAt || min < open - 40) { v.st = "away"; const e1 = this.local(st, 0, STOPS.parking.hd + 2), a = this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5); v.wp = [a, e1, this.road.at(r.s - 14, v.lane)]; st.cars[v.slot] = null; } }
+          if ((v.go && !(v.pend > 0)) || min >= v.leaveAt || min < open - 40) { v.st = "away"; const a = Object.assign(this.local(st, slot.x, slot.z > 0 ? 1.5 : -1.5), { y: FY }); v.wp = [a, ...this.climb(st, F).reverse(), this.road.at(r.s - 14, v.lane)]; v.cw = null; st.cars[v.slot] = null; } }
         else {                                                       // out : repart sur la route
           v.v += (20 - v.v) * Math.min(1, dt); v.s += v.v * dt; const p = this.road.at(v.s, v.lane); this.place(v, p.x, p.z, Math.atan2(p.tx, p.tz), dt);
           if (v.s > this.road.len + 30) { this.group.remove(v.m); this.veh.splice(i, 1); }
