@@ -5,12 +5,12 @@ import { PARTS } from "./parts.js";
 /* Types de remontées (vitesses en m/s, longueurs en m) */
 export const TYPES = {
   tk:    { code: "TK",    label: "Téléski (tire-fesses)", kind: "surface", detach: false, speed: 2.8, gap: 2.6, spacing: 14, min: 60, max: 600 },
-  ts2:   { code: "TS2",   label: "Télésiège fixe 2 places",         kind: "chair", model: "ts2", detach: false, speed: 2.0, gap: 4.2, spacing: 16, min: 100, max: 800 },
-  ts4:   { code: "TS4",   label: "Télésiège fixe 4 places",         kind: "chair", model: "ts4", detach: false, speed: 2.5, gap: 4.8, spacing: 20, min: 150, max: 1000 },
-  tsd4:  { code: "TSD4",  label: "Télésiège débrayable 4 places",   kind: "chair", model: "ts4", detach: true,  speed: 5.0, gap: 4.8, spacing: 22, min: 200, max: 1200 },
-  tsd6:  { code: "TSD6",  label: "Télésiège débrayable 6 places",   kind: "chair", model: "ts6", detach: true,  speed: 5.5, gap: 5.8, spacing: 26, min: 250, max: 1400, sw: 13.5 },
-  tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   model: "cabin", detach: true, speed: 6.0, gap: 5.0, spacing: 30, min: 250, max: 1300 },
-  tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              min: 250, max: 1300 },
+  ts2:   { code: "TS2",   label: "Télésiège fixe 2 places",         kind: "chair", model: "ts2", detach: false, speed: 2.0, gap: 4.2, spacing: 16, span: 64, pw: 0.85, min: 100, max: 800 },
+  ts4:   { code: "TS4",   label: "Télésiège fixe 4 places",         kind: "chair", model: "ts4", detach: false, speed: 2.5, gap: 4.8, spacing: 20, span: 54, pw: 1.0, min: 150, max: 1000 },
+  tsd4:  { code: "TSD4",  label: "Télésiège débrayable 4 places",   kind: "chair", model: "ts4", detach: true,  speed: 5.0, gap: 4.8, spacing: 22, span: 48, pw: 1.05, min: 200, max: 1200 },
+  tsd6:  { code: "TSD6",  label: "Télésiège débrayable 6 places",   kind: "chair", model: "ts6", detach: true,  speed: 5.5, gap: 5.8, spacing: 26, span: 40, pw: 1.2, min: 250, max: 1400, sw: 13.5 },
+  tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   model: "cabin", detach: true, speed: 6.0, gap: 5.0, spacing: 30, span: 36, pw: 1.25, min: 250, max: 1300 },
+  tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              span: 44, pw: 1.4, min: 250, max: 1300 },
   funi:  { code: "FUNI",  label: "Funiculaire",           kind: "funi",    detach: false, speed: 7.0, gap: 4.4,              min: 120, max: 900 },
   tapis: { code: "TAPIS", label: "Tapis roulant",         kind: "belt",    detach: false, speed: 0.9, gap: 0,   spacing: 3,  min: 15, max: 120 },
 };
@@ -130,7 +130,7 @@ export class Lift {
       for (let i = 0; i <= n; i++) { const [x, z] = at(i / n); line.push(new THREE.Vector3(x, ys[i], z)); }
       if (k === "surface") for (let i = 8; i < n; i += 8) tops.push(line[i].clone());
     } else {                                        // pylônes, câbles avec flèche
-      const span = k === "tram" ? 90 : 48, n = Math.max(1, Math.round(L0 / span)), ys = [];
+      const span = T.span || 48, n = Math.max(1, Math.round(L0 / span)), ys = [];
       for (let i = 0; i <= n; i++) { const [x, z] = at(i / n); ys.push(h(x, z) + (i === 0 || i === n ? 4.4 : 10)); }
       for (let pass = 0; pass < 4; pass++) for (let i = 0; i < n; i++) for (let j = 1; j < 8; j++) {
         const t = (i + j / 8) / n, [x, z] = at(t), y = ys[i] + ((ys[i + 1] - ys[i]) * j) / 8, need = h(x, z) + Math.min(6, 2.8 + (Math.min(t, 1 - t) * L0) / 6) - y;
@@ -157,6 +157,7 @@ export class Lift {
     this.line = line; this.cum = [0];
     for (let i = 1; i < line.length; i++) this.cum.push(this.cum[i - 1] + line[i].distanceTo(line[i - 1]));
     this.L = this.cum[this.cum.length - 1];
+    this.pylS = hang ? tops.map((_, i) => this.cum[Math.min(this.cum.length - 1, (i + 1) * 8)]) : [];
 
     /* câbles, rails, tapis */
     const shifted = (s) => line.map((p) => p.clone().addScaledVector(this.perp, s));
@@ -194,8 +195,9 @@ export class Lift {
     const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64;
     const c = cv.getContext("2d");
     c.fillStyle = "#0f2a5c"; c.fillRect(0, 0, 256, 64); c.strokeStyle = "#fff"; c.lineWidth = 4; c.strokeRect(2, 2, 252, 60);
-    c.fillStyle = "#fff"; c.font = "700 38px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(this.name, 128, 34);
-    const label = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthWrite: false });
+    const ltex = new THREE.CanvasTexture(cv); this._lab = { c, tex: ltex }; this.own.push(ltex);
+    this.drawLabel();
+    const label = new THREE.SpriteMaterial({ map: ltex, depthWrite: false });
     const hollow = k === "chair" || k === "cabin" || k === "tram" || k === "funi";     // gares ouvertes : on voit les véhicules
     const loopy = k === "chair" || k === "cabin" || k === "surface";
     const cosY = Math.cos(this.yaw), sinY = Math.sin(this.yaw);
@@ -274,27 +276,42 @@ export class Lift {
 
   /* ---- Pylône : fût conique galvanisé avec échelle, plateforme à garde-corps, balanciers à 8 galets sous chaque câble ---- */
   pylon(g, H) {
-    const hw = this.T.gap / 2, top = H, hm = Math.max(2.2, top - 1.9), S = 0xb7bec7, D = 0x474d57, G = 0x8c939d, parts = []; g.userData.H = H;
-    parts.push(gBox(1.8, 0.24, 1.8, 0, 0.12, 0, 0x9a9fa6), gCyl(0.6, 0.6, 0.34, 0, 0.41, 0, 0x7b828b, 18), gCyl(0.5, 0.33, hm - 0.55, 0, 0.55 + (hm - 0.55) / 2, 0, S, 20));
-    if (hm > 2.4) {                                       // échelle fixée sur la face côté ligne, qui suit la conicité du fût
-      const zAt = (y) => -(0.64 - (0.2 * (y - 0.9)) / Math.max(1, top - 1.55 - 0.9)), y1 = top - 1.55;
+    const hw = this.T.gap / 2, pw = this.T.pw || 1, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[this.T.model] || 1.5;
+    const top = H, hm = Math.max(2.2, top - 0.75), S = 0xb7bec7, D = 0x474d57, G = 0x8c939d, parts = []; g.userData.H = H;
+    const hv = Math.max(0.7, hw - half - 0.25), xa = hw - 0.28, r0 = 0.5 * pw, r1 = 0.32 * pw;
+    /* tout reste entre les deux lignes (|x| < hw - demi-largeur véhicule) : les sièges passent sans toucher la structure */
+    parts.push(gBox(2.2 * pw, 0.26, 2.2 * pw, 0, 0.13, 0, 0x9a9fa6), gCyl(r0 + 0.1, r0 + 0.1, 0.34, 0, 0.43, 0, 0x7b828b, 18), gCyl(r0, r1, hm - 0.6, 0, 0.6 + (hm - 0.6) / 2, 0, S, 20));
+    if (hm > 2.6) {                                       // échelle sur la face côté ligne
+      const y1 = top - 1.7, zAt = (y) => -(r0 + 0.04 - ((r0 - r1) * (y - 0.6)) / Math.max(1, hm - 0.6));
       for (const x of [-0.2, 0.2]) parts.push(gBar([x, 0.9, zAt(0.9)], [x, y1, zAt(y1)], 0.045, G));
       for (let y = 1.1; y < y1; y += 0.34) parts.push(gBox(0.44, 0.035, 0.035, 0, y, zAt(y), G));
     }
-    const W = 2 * hw + 2.8;                               // plateforme de tête : traverse, caillebotis, garde-corps, haubans
-    parts.push(gBox(W + 0.4, 0.34, 0.34, 0, top - 1.75, 0, S), gBox(W, 0.07, 1.7, 0, top - 1.55, 0, D), gBar([0, hm - 0.6, 0], [W / 2, top - 1.75, 0], 0.07, S), gBar([0, hm - 0.6, 0], [-W / 2, top - 1.75, 0], 0.07, S));
-    for (const z of [-0.85, 0.85]) { parts.push(gBox(W, 0.04, 0.04, 0, top - 0.55, z, G), gBox(W, 0.04, 0.04, 0, top - 1.0, z, G)); for (let x = -W / 2; x <= W / 2 + 0.01; x += W / 4) parts.push(gBox(0.05, 1.0, 0.05, x, top - 1.05, z, G)); }
-    for (const x of [-W / 2, W / 2]) parts.push(gBox(0.04, 0.04, 1.7, x, top - 0.55, 0, G));
-    for (const s of [-1, 1]) {                            // un balancier sous chaque câble : poutre excentrée vers l'extérieur, flasque, passerelle
-      const bx = s * (hw + 0.22);
-      parts.push(gBox(0.14, 0.14, 3.3, bx, top - 0.62, 0, D), gBox(0.16, 0.95, 0.16, bx, top - 1.1, 0, D), gBox(0.03, 0.4, 3.3, s * (hw + 0.1), top - 0.42, 0, D), gBox(0.7, 0.05, 3.3, s * (hw + 1.0), top - 1.3, 0, D), gBox(0.04, 0.04, 3.3, s * (hw + 1.32), top - 0.5, 0, G));
-      for (const z of [-1.62, 0, 1.62]) parts.push(gBox(0.04, 0.85, 0.04, s * (hw + 1.32), top - 0.88, z, G));
+    const yb = top - 0.58;                                // traverse + haubans, uniquement entre les câbles
+    parts.push(gBox(2 * xa, 0.3, 0.34, 0, yb, 0, S), gBar([0, hm - 0.5, 0], [xa, yb, 0], 0.07, S), gBar([0, hm - 0.5, 0], [-xa, yb, 0], 0.07, S));
+    const yd = top - 1.6;                                 // petite plateforme de service au centre (garde-corps)
+    parts.push(gBox(2 * hv, 0.06, 1.3, 0, yd, 0, D));
+    for (const z of [-0.65, 0.65]) { parts.push(gBox(2 * hv, 0.04, 0.04, 0, yd + 1.0, z, G), gBox(2 * hv, 0.04, 0.04, 0, yd + 0.5, z, G)); for (const x of [-hv, 0, hv]) parts.push(gBox(0.05, 1.0, 0.05, x, yd + 0.5, z, G)); }
+    for (const s of [-1, 1]) {                            // balancier sous chaque câble : poutre à l'intérieur, flasque fine, supports de galets
+      parts.push(gBox(0.12, 0.12, 3.3, s * xa, yb - 0.04, 0, D), gBox(0.04, 0.34, 3.3, s * (hw - 0.19), top - 0.4, 0, D));
+      for (const z of [-1.5, -0.5, 0.5, 1.5]) parts.push(gBar([s * xa, yb - 0.05, z], [s * hw, top - 0.22, z], 0.04, D));
     }
     const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
-    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {  // 8 galets par câble ; le câble de montée (x local < 0) avance vers +z, celui de descente vers -z
+    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
       const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * hw, top - 0.22, (i - 3.5) * 0.4); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
     }
   }
+
+  /* ---- Renommage : réécrit l'étiquette des gares et l'enseigne du hangar ---- */
+  fitText(c, txt, maxW, px) { let f = px; do { c.font = `700 ${f}px sans-serif`; f -= 2; } while (c.measureText(txt).width > maxW && f > 12); }
+  drawLabel() {
+    const { c, tex } = this._lab; c.fillStyle = "#0f2a5c"; c.fillRect(0, 0, 256, 64); c.strokeStyle = "#fff"; c.lineWidth = 4; c.strokeRect(2, 2, 252, 60);
+    c.fillStyle = "#fff"; c.textAlign = "center"; c.textBaseline = "middle"; this.fitText(c, this.name, 236, 38); c.fillText(this.name, 128, 34); tex.needsUpdate = true;
+  }
+  drawHangarSign() {
+    const { c, tex } = this._hsign; c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
+    c.fillStyle = "#fff"; c.textAlign = "center"; c.textBaseline = "middle"; const t = "HANGAR " + this.name; this.fitText(c, t, 364, 34); c.fillText(t, 192, 34); tex.needsUpdate = true;
+  }
+  setName(n) { n = String(n || "").trim().slice(0, 24); if (!n) return; this.name = n; this.custom = true; if (this._lab) this.drawLabel(); if (this._hsign) this.drawHangarSign(); }
 
   /* « tac-tac-tac » : un véhicule franchit un pylône (position relevée à l'image précédente) */
   passTick() {
@@ -360,8 +377,8 @@ export class Lift {
     const cv = document.createElement("canvas"); cv.width = 384; cv.height = 64;
     const c = cv.getContext("2d");
     c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
-    c.fillStyle = "#fff"; c.font = "700 34px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("HANGAR " + this.name, 192, 34);
-    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthWrite: false }));
+    const htex = new THREE.CanvasTexture(cv); this._hsign = { c, tex: htex }; this.drawHangarSign();
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: htex, depthWrite: false }));
     sign.scale.set(10, 1.7, 1); sign.position.set(cx, 3.6, cz); hg.add(sign); this.own.push(sign.material.map);
     const px = [xMin + 0.3, xMax - 0.3]; for (let i = 0; i < rows - 1; i++) px.push(xr0 + (i + 0.5) * rowSp);
     for (const x of px) for (const z of [zMin + 0.4, zMax - 0.25]) {
@@ -553,7 +570,7 @@ export class Lift {
       this.p = Math.max(0, Math.min(L, this.p));
       this.put(this.veh[0].g, this.p, 1, this.dirSign);
       this.put(this.veh[1].g, L - this.p, -1, -this.dirSign);
-      for (const o of this.veh) this.sway(o, time, 40);
+      this.veh.forEach((o, i) => this.sway(o, time, 40, i ? L - this.p : this.p));
       for (const o of this.veh) this.anim(o, this.dwell > 0 ? 1 : 0, 0, dt);   // portes ouvertes à quai
     } else {                                       // boucle continue
       const loop = this.loopLen;
@@ -584,6 +601,15 @@ export class Lift {
         this.place(t.m, t.u);
       }
     }
+    if (this.pyl.length && !this.brk) {                                    // tempête : les pylônes oscillent (penchent le long de la ligne)
+      const a = Math.min(1, Math.max(0, (this.wind - 0.35) / 0.65));
+      if (a > 0 || this._pyS) this.pyl.forEach((g, i) => {
+        if (!g.userData.H) return; const ph = i * 1.7;
+        g.rotation.x = a * 0.04 * (Math.sin(time * 1.1 + ph) + 0.4 * Math.sin(time * 2.3 + ph * 2));
+        g.rotation.z = a * 0.008 * Math.sin(time * 1.7 + ph * 1.3);
+      });
+      this._pyS = a > 0;
+    }
     const sc = this.screen;                                                // écran du pupitre selon l'état
     if (this.emergency) { sc.emissive.setHex(0xd8323b); sc.emissiveIntensity = 0.5 + 0.5 * Math.sin(time * 8); }
     else { sc.emissive.setHex(0x2f6fb8); sc.emissiveIntensity = this.running ? 0.9 : 0.2; }
@@ -591,9 +617,12 @@ export class Lift {
   }
 
   /* le vent fait tanguer les sièges et cabines (balancement autour du câble) */
-  sway(o, time, d) {
+  sway(o, time, d, s) {
     const w = this.wind; if (!this.flat || w < 0.1 || this.T.kind === "surface") return;
-    const amp = (w - 0.05) * 0.42 * Math.min(1, d / 40) * (1 + 0.45 * Math.sin(time * 0.6 + 1.3)), ph = (o.u || 0) * 0.06;
+    let k = Math.min(1, d / 40);
+    if (s === undefined && o.u !== undefined) s = o.u < this.L + Math.PI * this.r / 2 ? o.u : 2 * this.L + Math.PI * this.r - o.u;   // abscisse le long de la ligne
+    if (s !== undefined) for (const ps of this.pylS) { const dd = Math.abs(s - ps); if (dd < 10) k = Math.min(k, 0.22 + 0.78 * sm(dd / 10)); }   // le siège ne balance presque plus près d'un pylône
+    const amp = (w - 0.05) * 0.42 * k * (1 + 0.45 * Math.sin(time * 0.6 + 1.3)), ph = (o.u || 0) * 0.06;
     o.g.rotateZ(amp * (Math.sin(time * 1.6 + ph) + 0.35 * Math.sin(time * 3.1 + ph * 2)));
     o.g.rotateX(amp * 0.45 * Math.sin(time * 1.2 + ph * 1.7));
   }
@@ -652,6 +681,6 @@ export class Lift {
     }
     if (!moving && b.t > 1) b.settled = true;
   }
-  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0 }; }
+  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}) }; }
   dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
