@@ -526,6 +526,7 @@ export class Lift {
 
   get status() {
     if (this.building) return "En construction";
+    if (this.closed) return "⛔ Fermée";
     if (this.repairing) return "Réparation en cours (camions sur place)";
     if (this.fault) return "Panne : " + this.fault;
     if (this.emergency) return this.v > 0.01 ? "Arrêt d'urgence (freinage)" : "Arrêt d'urgence";
@@ -681,6 +682,6 @@ export class Lift {
     }
     if (!moving && b.t > 1) b.settled = true;
   }
-  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}) }; }
+  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}), ...(this.closed ? { cl: 1 } : {}) }; }
   dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
