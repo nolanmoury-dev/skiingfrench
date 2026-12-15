@@ -8,7 +8,7 @@ const PW = 14, MAXR = 40, MAXS = 400, RANGES = [0.4, 0.75];
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const rnd = (a, b) => a + Math.random() * (b - a);
 export const defCfg = () => ({ on: true, time: 840, size: "moyenne", crowd: 120, course: 0 });
-export const BIATHLON_COST = 15000, GRADIN_COST = 3500, MAX_GRADINS = 8;
+export const BIATHLON_COST = 6000, GRADIN_COST = 3500, MAX_GRADINS = 8;
 
 export class Race {
   constructor(scene, height) {
@@ -24,12 +24,12 @@ export class Race {
     this.hud = document.createElement("div");
     this.hud.style.cssText = "position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:25;padding:6px 14px;border-radius:10px;background:rgba(10,14,22,.82);color:#fff;font:600 14px system-ui,sans-serif;pointer-events:none;display:none;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis";
     document.body.append(this.hud);
-    this.hold = false; this.player = null; this.onJoin = null;
+    this.hold = false; this.player = null; this.onJoin = null; this.quiet = false; this.speedK = 1;
     this.joinBtn = document.createElement("button"); this.joinBtn.textContent = "🎿 Participer à la course !";
     this.joinBtn.style.cssText = "position:fixed;top:106px;left:50%;transform:translateX(-50%);z-index:26;padding:10px 18px;border-radius:10px;border:0;background:#d8323b;color:#fff;font:700 15px system-ui,sans-serif;display:none;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35)";
     this.joinBtn.onclick = () => { if (this.canJoin()) this.onJoin?.(); }; document.body.append(this.joinBtn);
   }
-  canJoin() { return this.st === "run" && !this.player && this.t < 40; }
+  canJoin() { return !this.quiet && this.st === "run" && !this.player && this.t < 40; }
   /* le joueur a fini les mini-jeux : il devient un concurrent (dossard jaune) dont le temps vient de son niveau et de ses tirs */
   addPlayer(res) {
     if (this.player || this.st !== "run" || !res) return;
@@ -40,7 +40,8 @@ export class Race {
     this.col.setHSL(0.14, 1, 0.5); this.rb.setColorAt(n, this.col); this.col.set(0xf0c8a0); this.rh.setColorAt(n, this.col); this.rb.instanceColor.needsUpdate = this.rh.instanceColor.needsUpdate = true;
     this.say(`🎿 Tu es inscrit : dossard n°${r.bib} (jaune), ${miss} cible(s) ratée(s). Bonne course !`);
   }
-  say(m) { this.onToast?.(m); }
+  say(m) { if (!this.quiet) this.onToast?.(m); }
+  sfx(n, g) { if (!this.quiet) this.onSfx?.(n, g); }
   get running() { return this.st !== "idle"; }
   reset() { this.finishUp(true); this.res = []; this.renderResults?.(); }
 
@@ -55,15 +56,16 @@ export class Race {
   }
 
   /* ---- Début ---- */
-  begin() {
-    if (this.st !== "idle") return "une course est déjà en cours.";
+  begin(opts = {}) {
+    if (this.st !== "idle") return "une course est déjà en cours."; const demo = !!opts.demo;
     const cs = this.getCourses(); const c = cs[this.cfg.course - 1] || cs[0];
     if (!c) return "construis d'abord un biathlon (Équipements → Courses → Biathlon).";
-    const p = c.piste, n = SIZES[this.cfg.size] || 16, crowd = Math.min(this.cfg.crowd, MAXS, c.seats.length + 40), cost = 2000 + 60 * n + 5 * crowd;
-    if (this.onSpend && !this.onSpend("Courses", cost, "Organisation de la course")) return "pas assez d'argent (" + cost + " €).";
+    const p = c.piste, n = demo ? 12 : SIZES[this.cfg.size] || 16, crowd = demo ? Math.min(c.seats.length, 150) : Math.min(this.cfg.crowd, MAXS, c.seats.length + 40), cost = 2000 + 60 * n + 5 * crowd;
+    this.quiet = demo; this.speedK = demo ? 2.6 : 1;
+    if (!demo && this.onSpend && !this.onSpend("Courses", cost, "Organisation de la course")) return "pas assez d'argent (" + cost + " €).";
     this.course = c; this.piste = p; this.wasClosed = !!p.closed; p.closed = true; this.t = 0; this.res = []; this.st = "run"; this.n = n; this.crowdN = crowd;
-    this.buildRacers(n); this.buildCrowd(); this.root.visible = true;
-    this.say(`🏁 Biathlon sur ${p.name} : ${n} concurrents, ${crowd} spectateurs. La piste est fermée au public.`); this.onSfx?.("toast"); this.renderResults?.();
+    this.buildRacers(n); if (demo) this.racers.forEach((q, k) => (q.startAt = 1 + k * 1.4)); this.buildCrowd(); this.root.visible = true;
+    this.say(`🏁 Biathlon sur ${p.name} : ${n} concurrents, ${crowd} spectateurs. La piste est fermée au public.`); this.sfx("toast"); this.renderResults?.();
     return null;
   }
   yawOf(tx, tz) { return Math.atan2(-tz, tx); }
@@ -96,14 +98,14 @@ export class Race {
     const pi = this.piste, P = pi.path, N = P.length - 1, L = pi.len, d = this.d; let lead = null, fin = 0;
     if (this.st === "run") for (const r of this.racers) {
       if (r.fin) continue;
-      if (r.scripted) { if (this.t >= r.startAt) { const el = this.t - r.startAt; r.s = Math.min(L, (L * el) / r.tp); if (el >= r.tp) { r.s = L; r.fin = true; r.time = r.tp; this.res.push(r); this.onSfx?.("cheer", 0.7); } } }
+      if (r.scripted) { if (this.t >= r.startAt) { const el = this.t - r.startAt; r.s = Math.min(L, (L * el) / r.tp); if (el >= r.tp) { r.s = L; r.fin = true; r.time = r.tp; this.res.push(r); this.sfx("cheer", 0.7); } } }
       else if (this.t >= r.startAt) {
-        if (r.shoot > 0) { r.shoot -= dt; if (r.shoot <= 0) this.onSfx?.("shot", 0.5); }
+        if (r.shoot > 0) { r.shoot -= dt; if (r.shoot <= 0) this.sfx("shot", 0.5); }
         else {
-          const i = clamp(Math.floor(r.s / pi.ds), 0, N - 1), v = r.base * (0.8 + 2.5 * clamp(pi.slope[i], -0.1, 0.3));
+          const i = clamp(Math.floor(r.s / pi.ds), 0, N - 1), v = r.base * this.speedK * (0.8 + 2.5 * clamp(pi.slope[i], -0.1, 0.3));
           r.s += v * dt;
-          if (r.next < RANGES.length && r.s >= RANGES[r.next] * L) { r.next++; let m = 0; for (let k = 0; k < 5; k++) if (Math.random() > r.acc) m++; r.miss += m; r.shoot = 4 + m * 3.5; this.onSfx?.("shot", 0.6); }
-          if (r.s >= L) { r.s = L; r.fin = true; r.time = this.t - r.startAt; this.res.push(r); this.onSfx?.("cheer", 0.7); }
+          if (r.next < RANGES.length && r.s >= RANGES[r.next] * L) { r.next++; let m = 0; for (let k = 0; k < 5; k++) if (Math.random() > r.acc) m++; r.miss += m; r.shoot = (4 + m * 3.5) / this.speedK; this.sfx("shot", 0.6); }
+          if (r.s >= L) { r.s = L; r.fin = true; r.time = this.t - r.startAt; this.res.push(r); this.sfx("cheer", 0.7); }
         }
       }
     }
@@ -124,21 +126,22 @@ export class Race {
     this.hudT -= dt; if (this.hudT <= 0) { this.hudT = 0.25; this.drawHud(lead, fin); }
   }
   drawHud(lead, fin) {
-    if (this.st === "idle") { this.hud.style.display = "none"; this.joinBtn.style.display = "none"; return; }
+    if (this.st === "idle" || this.quiet) { this.hud.style.display = "none"; this.joinBtn.style.display = "none"; return; }
     this.hud.style.display = "block"; this.joinBtn.style.display = this.canJoin() ? "block" : "none";
     if (this.st === "done") { const w = this.res.slice(0, 3).map((r, i) => `${["🥇", "🥈", "🥉"][i]} ${r.name}`).join("  "); this.hud.textContent = "🏁 Arrivée · " + w; return; }
     const first = Math.min(...this.racers.map((r) => r.startAt)), wait = first - this.t;
     this.hud.textContent = wait > 0 ? `🏁 Biathlon · ${this.piste.name} · départ dans ${Math.ceil(wait)} s` : `🏁 Biathlon · ${this.piste.name} · en tête : ${lead ? lead.name + " (n°" + lead.bib + ")" : "—"} · ${fin}/${this.racers.length} arrivés`;
   }
   finishRace() {
+    if (this.quiet) { this.st = "done"; this.doneAt = this.t; return; }
     this.st = "done"; this.doneAt = this.t; this.res.sort((a, b) => a.time - b.time);
     const w = this.res[0], gain = 500 * this.racers.length + 14 * this.crowd.length + 800;
-    this.onEarn?.("Courses", gain); this.onSfx?.("cheer", 1);
+    this.onEarn?.("Courses", gain); this.sfx("cheer", 1);
     let mine = ""; if (this.player) { const rk = this.res.indexOf(this.player) + 1, prize = [3000, 1500, 800][rk - 1] || 0; if (prize) this.onEarn?.("Courses", prize); mine = ` Toi : ${rk}${rk === 1 ? "er" : "e"} sur ${this.res.length} en ${fmtT(this.player.time)}${prize ? `, prime +${prize.toLocaleString("fr-FR")} €` : ""}.`; }
     this.say(`🏆 ${w.name} (n°${w.bib}) gagne le biathlon en ${fmtT(w.time)} !${mine} Billetterie et sponsors : +${gain.toLocaleString("fr-FR")} €.`); this.renderResults?.();
   }
   finishUp(silent) {
-    this.player = null; this.hold = false; this.joinBtn.style.display = "none";
+    this.player = null; this.hold = false; this.joinBtn.style.display = "none"; this.quiet = false; this.speedK = 1;
     if (this.st === "idle") return; this.st = "idle"; this.root.visible = false; this.course = null; this.racers = []; this.crowd = []; this.rb.count = this.rh.count = this.sb.count = this.sh.count = 0;
     if (this.piste && !this.wasClosed) this.piste.closed = false; this.hud.style.display = "none"; if (!silent) this.say("La piste rouvre au public."); this.piste = null;
   }
@@ -179,7 +182,15 @@ export function buildCourseVisuals(piste, h, gradins) {
     for (const s of [-1, 1]) { const x = q.x + nx * s * (PW / 2 + 0.5), z = q.z + nz * s * (PW / 2 + 0.5), post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 5, 6), m); post.position.set(x, h(x, z) + 2.5, z); a.add(post); }
     const beam = new THREE.Mesh(new THREE.BoxGeometry(PW + 1.6, 0.8, 0.3), m); beam.position.set(q.x, h(q.x, q.z) + 5, q.z); beam.rotation.y = Math.atan2(-nz, nx); a.add(beam); return a;
   };
-  g.add(arch(0, 0x2a8d3f), arch(N, 0xd8323b));
+  if (piste.ribbon) {                                   // piste de biathlon dédiée : ruban de neige damée + bords bleus
+    const strip = (off, w, col, dy) => {
+      const pos = [], idx = []; P.forEach((q, i) => { const cx = q.x + piste.nx[i] * off, cz = q.z + piste.nz[i] * off, lx = cx - piste.nx[i] * w / 2, lz = cz - piste.nz[i] * w / 2, rx = cx + piste.nx[i] * w / 2, rz = cz + piste.nz[i] * w / 2; pos.push(lx, h(lx, lz) + dy, lz, rx, h(rx, rz) + dy, rz); if (i) { const k = (i - 1) * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); } });
+      const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+      const o = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col, roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); o.receiveShadow = true; return o;
+    };
+    g.add(strip(0, 10, 0xeef4fb, 0.12), strip(-5, 0.6, 0x2f6fd0, 0.16), strip(5, 0.6, 0x2f6fd0, 0.16));
+  }
+  g.add(arch(0, piste.loop ? 0xd8323b : 0x2a8d3f)); if (!piste.loop) g.add(arch(N, 0xd8323b));
   for (const f of RANGES) {
     const i = Math.round(f * N), q = P[i], nx = piste.nx[i], nz = piste.nz[i], tx = nz, tz = -nx, s = new THREE.Group();
     const wall = new THREE.Mesh(new THREE.BoxGeometry(9, 1.2, 0.4), new THREE.MeshStandardMaterial({ color: 0x20252e })); wall.position.y = 0.6; s.add(wall);
