@@ -28,8 +28,9 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 let pads = [], padN = 1;
 function height(x, z) {                                   // relief + plates-formes aplanies (bâtiments, hangars)
   let y = heightRaw(x, z);
-  for (let i = 0; i < pads.length; i++) {
-    const p = pads[i], dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > p.R2) continue;
+  for (let k = 0; k < 2 * pads.length; k++) {           // 1re passe : plates-formes et pistes ; 2e passe : routes (la route l'emporte toujours, rien ne l'écrase)
+    const p = pads[k % pads.length]; if (!!p.road !== (k >= pads.length)) continue;
+    const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz > p.R2) continue;
     if (p.pts) {                                        // couloir de piste : terrain lissé le long du tracé, à plat en travers
       let best = 1e9, ty = y;
       for (let j = 0; j < p.pts.length - 1; j++) {
@@ -69,9 +70,9 @@ function mkCorridor(pts, hw, blend) {
   const hd = Math.hypot(x1 - x0, z1 - z0) / 2 + hw + blend;
   return { id: padN++, x: (x0 + x1) / 2, z: (z0 + z1) / 2, hw, hd, blend, pts, R2: hd * hd + 1, c: 1, s: 0, y: 0 };
 }
-height.corridor = (path, hw = 9, blend = 12) => {
+height.corridor = (path, hw = 9, blend = 12, road = false) => {
   const ys = smoothYs(path, (x, z) => height(x, z));
-  const p = mkCorridor(path.map((q, i) => ({ x: q.x, z: q.z, y: ys[i] })), hw, blend);
+  const p = mkCorridor(path.map((q, i) => ({ x: q.x, z: q.z, y: ys[i] })), hw, blend); p.road = road;
   pads.push(p); reshape(p); return p;
 };
 height.flatCorridor = (path, y, hw = 9, blend = 12) => { const p = mkCorridor(path.map((q) => ({ x: q.x, z: q.z, y })), hw, blend); pads.push(p); reshape(p); return p; };
@@ -159,7 +160,7 @@ function buildRoad() {                                  // route d'ouest en est,
   road = new Road(SIZE);
   const ys = smoothYs(road.pts, heightRaw, 40); road.pts.forEach((q, i) => (q.y = ys[i]));
   const pts = road.pts.map((q) => ({ x: q.x, z: q.z, y: q.y }));
-  for (let i = 0; i < pts.length - 1; i += 10) pads.push(mkCorridor(pts.slice(i, i + 12), 7.5, 18));
+  for (let i = 0; i < pts.length - 1; i += 10) { const c = mkCorridor(pts.slice(i, i + 12), 7.5, 18); c.road = true; pads.push(c); }
 }
 function buildWorld(seed) {
   pads = [];
@@ -244,10 +245,10 @@ function renderMap(ctx, W, v, o = {}) {
     ctx.strokeStyle = "#000"; ctx.lineWidth = px(5); ctx.beginPath(); ctx.moveTo(l.A.x, l.A.z); ctx.lineTo(l.B.x, l.B.z); ctx.stroke();
     ctx.strokeStyle = col; ctx.lineWidth = px(2.6); ctx.setLineDash(l.building ? [px(5), px(4)] : []); ctx.stroke(); ctx.setLineDash([]);
     for (const q of [l.A, l.B]) { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = px(1.6); ctx.beginPath(); ctx.arc(q.x, q.z, px(5), 0, 7); ctx.fill(); ctx.stroke(); }
-    const mx = (l.A.x + l.B.x) / 2, mz = (l.A.z + l.B.z) / 2; ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0f2a5c"; ctx.lineWidth = px(3); const lab = l.T.code + " " + (l.name.match(/\d+$/) || [""])[0]; ctx.strokeText(lab, mx, mz - px(11)); ctx.fillText(lab, mx, mz - px(11));
+    const mx = (l.A.x + l.B.x) / 2, mz = (l.A.z + l.B.z) / 2; ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0f2a5c"; ctx.lineWidth = px(3); const lab = l.custom ? l.name : l.T.code + " " + (l.name.match(/\d+$/) || [""])[0]; ctx.strokeText(lab, mx, mz - px(11)); ctx.fillText(lab, mx, mz - px(11));
   }
   for (const e of eqs) {
-    if (isStop(e.type)) { ctx.fillStyle = "#1f6bd1"; ctx.strokeStyle = "#fff"; ctx.lineWidth = px(1.6); const w = e.type === "arret_bus" ? 7 : 12; ctx.fillRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.strokeRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.fillStyle = "#fff"; ctx.fillText(e.type === "parking" ? "P" : "BUS", e.x, e.z); }
+    if (isStop(e.type)) { ctx.fillStyle = "#1f6bd1"; ctx.strokeStyle = "#fff"; ctx.lineWidth = px(1.6); const w = e.type === "arret_bus" ? 7 : 12; ctx.fillRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.strokeRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.fillStyle = "#fff"; ctx.fillText(STOPS[e.type].kind === "car" ? "P" : "BUS", e.x, e.z); }
     else if (e.type === "passage_pieton") { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = px(1.2); ctx.fillRect(e.x - px(5), e.z - px(5), px(10), px(10)); ctx.strokeRect(e.x - px(5), e.z - px(5), px(10), px(10)); }
     else if (e.type === "plan_pistes") { ctx.fillStyle = "#d8323b"; ctx.beginPath(); ctx.arc(e.x, e.z, px(5), 0, 7); ctx.fill(); }
     else if (isBuilding(e.type)) { ctx.fillStyle = "#e8821a"; ctx.strokeStyle = "#000"; ctx.lineWidth = px(1.2); ctx.fillRect(e.x - px(5), e.z - px(5), px(10), px(10)); ctx.strokeRect(e.x - px(5), e.z - px(5), px(10), px(10)); }
@@ -392,6 +393,7 @@ const EQ = {
   canon_a_neige: { label: "Canon à neige", cost: 2500 }, lampadaire_piste_ski: { label: "Lampadaire de piste", cost: 700 },
   entrepot: { label: "🚚 Entrepôt à camions", cost: 30000 }, garage: { label: "🚜 Garage de dameuses", cost: 45000 }, poste: { label: "🚑 Poste de secours", cost: 20000 },
   arret_bus: { label: "🚏 Arrêt de bus (25 skieurs/bus)", cost: 6000, snap: "stop" }, gare_routiere: { label: "🚌 Gare routière (80/bus)", cost: 35000, snap: "stop" }, parking: { label: "🅿️ Parking (60 places)", cost: 25000, snap: "stop" },
+  parking3: { label: "🏢 Parking 3 étages (180 places)", cost: 60000, snap: "stop" }, parking4: { label: "🏢 Parking 4 étages (240 places)", cost: 80000, snap: "stop" }, parking5: { label: "🏢 Parking 5 étages (300 places)", cost: 100000, snap: "stop" },
   restaurant: { label: "🍽️ Restaurant d'altitude (80 couverts)", cost: 40000 }, passage_pieton: { label: "🚸 Passage piéton", cost: 1500, snap: "cw" }, plan_pistes: { label: "🗺️ Plan des pistes (panneau)", cost: 400 },
   route_acces: { label: "🛣️ Route d'accès (18 €/m)", cost: 0 },
 };
@@ -563,6 +565,25 @@ function finishPiste() {
   toast(want === lv ? `${p.name} créée : ${Math.round(p.len)} m, pente moyenne ${Math.round(p.avg * 100)} %.` : `${p.name} : pente moyenne ${Math.round(p.avg * 100)} % (max ${Math.round(p.max * 100)} %), plutôt une piste ${LEVELS[want].name}.`);
 }
 $("pbar-ok").onclick = finishPiste; $("pbar-no").onclick = endPbuild;
+/* ---- Renommer pistes et remontées (fenêtre de saisie intégrée) ---- */
+function askName(title, cur, cb) {
+  const ov = document.createElement("div"); ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px";
+  const bx = document.createElement("div"); bx.style.cssText = "background:#0f2a5c;color:#fff;border:1px solid #fff4;border-radius:12px;padding:16px;width:min(340px,100%);font:600 15px sans-serif;display:flex;flex-direction:column;gap:10px";
+  const t = document.createElement("div"); t.textContent = title;
+  const inp = document.createElement("input"); inp.type = "text"; inp.maxLength = 24; inp.value = cur; inp.style.cssText = "font:600 16px sans-serif;padding:9px;border-radius:8px;border:0;outline:0";
+  for (const ev of ["keydown", "keyup", "keypress"]) inp.addEventListener(ev, (e) => e.stopPropagation());
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;justify-content:flex-end";
+  const no = document.createElement("button"); no.className = "btn mini"; no.textContent = "Annuler";
+  const ok = document.createElement("button"); ok.className = "btn mini"; ok.textContent = "OK";
+  const done = (v) => { ov.remove(); if (v !== null) { v = v.trim().slice(0, 24); if (v) cb(v); } };
+  no.onclick = () => done(null); ok.onclick = () => done(inp.value);
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(inp.value); else if (e.key === "Escape") done(null); });
+  ov.addEventListener("pointerdown", (e) => { if (e.target === ov) done(null); });
+  row.append(no, ok); bx.append(t, inp, row); ov.append(bx); document.body.append(ov); setTimeout(() => { inp.focus(); inp.select(); }, 30);
+}
+function setPisteName(p, n) { Object.defineProperty(p, "name", { value: n, writable: true, configurable: true, enumerable: true }); p.custom = true; }
+function renamePiste(p) { askName("Nom de la piste", p.name, (n) => { setPisteName(p, n); refreshPistes(); updateEquip?.(); }); }
+function renameLift(l) { askName("Nom de la remontée", l.name, (n) => { l.setName(n); lastSig = ""; refreshUI(); }); }
 function refreshPistes() {
   const box = $("piste-list"); box.replaceChildren();
   if (!pistes.length) box.innerHTML = '<p class="empty">Aucune piste tracée.</p>';
@@ -578,7 +599,8 @@ function refreshPistes() {
     const gm = document.createElement("button"); gm.className = "btn mini"; gm.textContent = "Damer"; gm.title = "Envoyer une dameuse";
     gm.onclick = () => { const er = fleet?.groom(p); toast(er || `Une dameuse part damer ${p.name}.`); setTimeout(refreshPistes, 50); };
     if (p.groom > 0.02) b.querySelector("span:last-child").prepend(`🧹 ${Math.round(p.groom * (p.gprog || 0) * 100)} % · `);
-    r.append(b, gm, c, d); box.append(r);
+    const ed = document.createElement("button"); ed.className = "btn mini"; ed.textContent = "✎"; ed.title = "Renommer"; ed.onclick = () => renamePiste(p);
+    r.append(b, ed, gm, c, d); box.append(r);
   }
   refreshOuv();
 }
@@ -598,7 +620,7 @@ const audio = new GameAudio(); lifthooks.clack = (x, y, z, v) => audio.clack(x, 
 const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45 };
 const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
-const liftCost = (key, L) => { const T = TYPES[key]; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L) * (T.detach ? 1.35 : 1) / 100) * 100; };
+const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
 const pisteCost = (lv, len) => Math.round((len * (30 + lv * 12)) / 10) * 10;
 const CROWD = 8;                                                    // chaque skieur affiché représente 8 clients : sinon une station de 100 skieurs ne rembourserait jamais ses remontées
 const RUN = { surface: 1.4, belt: 1, chair: 3.2, cabin: 5.6, tram: 9.6, funi: 10.8 };               // € par minute de marche
@@ -651,13 +673,13 @@ function finUI(force) {
   $("fin-price-v").textContent = bank.price + " € par client · 1 skieur affiché = " + CROWD + " clients";
 }
 $("fin-price").oninput = (e) => { bank.price = +e.target.value; skiers.price = bank.price; finUI(true); };
-function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0) {
+function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0, nm = "") {
   counters[key] = (counters[key] || 0) + 1;
   const T0 = TYPES[key], ddx = b.x - a.x, ddz = b.z - a.z, LL = Math.hypot(ddx, ddz) || 1, yaw0 = Math.atan2(ddx / LL, ddz / LL);   // gares de départ et d'arrivée : le terrain est aplani dessous
   const dim = T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
   const pads0 = [a, b].map((p) => height.level(p.x, p.z, yaw0, dim[0], dim[1], undefined, 16));
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
-  l.pads = pads0; clearTrees(); l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); scene.add(l.group); lifts.push(l);
+  l.pads = pads0; clearTrees(); l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); if (nm) l.setName(nm); scene.add(l.group); lifts.push(l);
   if (bd > 0) startWork(l, bd);
   markPlan(); return l;
 }
@@ -754,11 +776,15 @@ function refreshUI() {
     for (const l of lifts) {
       const b = document.createElement("button"); b.className = "liftrow";
       b.innerHTML = `<span>${l.name} · ${l.T.label}</span><span>${l.building ? "🏗 " + Math.round(liftProgress(l) * 100) + " %" : l.status}</span>`;
-      b.onclick = () => focusLift(l); box.append(b);
+      b.onclick = () => focusLift(l);
+      const w = document.createElement("div"); w.className = "prow"; w.style.display = "flex"; w.style.gap = "4px"; b.style.flex = "1";
+      const ed = document.createElement("button"); ed.className = "btn mini"; ed.textContent = "✎"; ed.title = "Renommer"; ed.onclick = () => renameLift(l);
+      w.append(b, ed); box.append(w);
     }
   }
   const l = selected; if (!l) return;
   const T = l.T, fixedKind = T.kind === "tram" || T.kind === "funi" || T.kind === "belt";
+  $("lp-name").style.cursor = "pointer"; $("lp-name").title = "Cliquer pour renommer"; $("lp-name").onclick = () => renameLift(l);
   $("lp-name").textContent = l.name; $("lp-type").textContent = T.label; $("lp-status").textContent = l.status;
   $("lp-detach").textContent = fixedKind ? "Sans objet" : T.detach ? "Oui (débrayable)" : "Non (pinces fixes)";
   $("lp-len").textContent = Math.round(l.L) + " m";
@@ -837,7 +863,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -988,8 +1014,8 @@ function startGame(data, kind) {
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0); }
-  for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); }
+  for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); }
   for (const [t, x, z, y, on, pp] of data?.eq || []) if (EQ[t]) addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null);
   refreshPistes(); refreshUI();
   for (const j of data?.courses || []) if (j.pts) { const pl = planTrack(j.pts, !!j.loop); if (pl) addCourse(pl, j.pts, !!j.loop, j.g, j.left || 0); }
@@ -1565,7 +1591,7 @@ function addSpur(pts) {
   if (pts.length < 2) return null;
   const cur = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x, 0, p.z))), n = Math.max(2, Math.round(cur.getLength() / 5));
   const path = cur.getSpacedPoints(n).map((v) => ({ x: v.x, z: v.z })), len = cur.getLength();
-  const pad = height.corridor(path, 4.5, 11);                    // aplanit le terrain sous la route (lissée en long)
+  const pad = height.corridor(path, 4.5, 11, true);                    // aplanit le terrain sous la route (lissée en long)
   const hw = 3.6, pos = [], idx = [];
   path.forEach((q, i) => {
     const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, tx = (b.x - a.x) / l, tz = (b.z - a.z) / l;
