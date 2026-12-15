@@ -60,6 +60,24 @@ export class GameAudio {
       case "cheer": this.burst(900, 0.9, 0.12 * gain, 0.5); this.burst(1500, 0.6, 0.06 * gain, 0.6); break;
     }
   }
+  /* --- « tac-tac-tac » d'un véhicule sur les galets d'un pylône : net de près, éteint à ~48 m --- */
+  clack(x, y, z, v) {
+    const c = this.ctx, cam = this.cam; if (!c || !this.on || !cam) return;
+    const d = Math.hypot(cam.x - x, cam.y - y, cam.z - z); if (d > 48) return;
+    const g = Math.pow(1 - d / 48, 2.2); if (g < 0.02) return;
+    const now = c.currentTime; this.clk = (this.clk || []).filter((e) => e > now); if (this.clk.length >= 6) return;
+    const n = 8, dt = clamp(0.42 / Math.max(0.6, v), 0.05, 0.45), cut = 7000 / (1 + d / 10); this.clk.push(now + n * dt + 0.1);
+    for (let i = 0; i < n; i++) {
+      const t = now + 0.01 + i * dt * (1 + (Math.random() - 0.5) * 0.08), vol = 0.5 * g * (0.8 + Math.random() * 0.4) * (i === 0 || i === n - 1 ? 0.7 : 1);
+      const s = c.createBufferSource(); s.buffer = this.noiseBuf; s.playbackRate.value = 0.9 + Math.random() * 0.4;
+      const bp = c.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1700 + Math.random() * 600; bp.Q.value = 1.3;
+      const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = cut; const ga = c.createGain();
+      ga.gain.setValueAtTime(0.0001, t); ga.gain.exponentialRampToValueAtTime(vol, t + 0.003); ga.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      s.connect(bp); bp.connect(lp); lp.connect(ga); ga.connect(this.sfxBus); s.start(t, Math.random()); s.stop(t + 0.07);
+      const o = c.createOscillator(), og = c.createGain(); o.type = "triangle"; o.frequency.setValueAtTime(430 - Math.random() * 60, t); o.frequency.exponentialRampToValueAtTime(190, t + 0.05);
+      og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(vol * 0.35, t + 0.003); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.055); o.connect(og); og.connect(this.sfxBus); o.start(t); o.stop(t + 0.07);
+    }
+  }
   /* --- musique d'action de l'intro (26 s) : tout est programmé à l'avance sur l'horloge audio --- */
   introMusic(offset = 0, dur = 26) {
     this.init(); const c = this.ctx; if (!c || !this.on) return; this.stopIntro();
@@ -110,7 +128,7 @@ export class GameAudio {
   }
   /* --- ambiance : appelée à chaque image --- */
   update(dt, s) {
-    const c = this.ctx; if (!c || !this.on) return; const T = c.currentTime;
+    const c = this.ctx; this.cam = s.playing ? s.cam : null; if (!c || !this.on) return; const T = c.currentTime;
     const sm = (g, v, tc = 0.25) => g.gain.setTargetAtTime(v, T, tc);
     if (!s.playing) { sm(this.wind, 0.05); sm(this.crowd, 0); sm(this.liftHum, 0); sm(this.hiss, 0); sm(this.swish, 0); sm(this.engG, 0); sm(this.sirG, 0); sm(this.cableG, 0); this.musicTick(dt, s); return; }
     const cam = s.cam, fps = s.mode === "fps", alt = clamp((cam.y - 10) / 80, 0, 1);
