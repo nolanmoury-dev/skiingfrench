@@ -13,6 +13,7 @@ import { Tuto } from "./tuto.js";
 import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { AVAL_EQ, makeAvalProp, Avalanche } from "./avalanche.js";
 import { Construire } from "./construire.js";
+import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
 const $ = (id) => document.getElementById(id);
@@ -254,6 +255,7 @@ function renderMap(ctx, W, v, o = {}) {
     if (isStop(e.type)) { ctx.fillStyle = "#1f6bd1"; ctx.strokeStyle = "#fff"; ctx.lineWidth = px(1.6); const w = e.type === "arret_bus" ? 7 : 12; ctx.fillRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.strokeRect(e.x - px(w), e.z - px(w * 0.7), px(w * 2), px(w * 1.4)); ctx.fillStyle = "#fff"; ctx.fillText(STOPS[e.type].kind === "car" ? "P" : "BUS", e.x, e.z); }
     else if (e.type === "passage_pieton") { ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = px(1.2); ctx.fillRect(e.x - px(5), e.z - px(5), px(10), px(10)); ctx.strokeRect(e.x - px(5), e.z - px(5), px(10), px(10)); }
     else if (e.type === "plan_pistes") { ctx.fillStyle = "#d8323b"; ctx.beginPath(); ctx.arc(e.x, e.z, px(5), 0, 7); ctx.fill(); }
+    else if (isLodge(e.type)) { ctx.fillStyle = isHotel(e.type) ? "#6b3fa0" : "#8a5a33"; ctx.strokeStyle = "#fff"; ctx.lineWidth = px(1.2); ctx.fillRect(e.x - px(7), e.z - px(5), px(14), px(10)); ctx.strokeRect(e.x - px(7), e.z - px(5), px(14), px(10)); ctx.fillStyle = "#fff"; ctx.fillText(isHotel(e.type) ? "H" : "R", e.x, e.z); }
     else if (isBuilding(e.type)) { ctx.fillStyle = "#e8821a"; ctx.strokeStyle = "#000"; ctx.lineWidth = px(1.2); ctx.fillRect(e.x - px(5), e.z - px(5), px(10), px(10)); ctx.strokeRect(e.x - px(5), e.z - px(5), px(10), px(10)); }
   }
   if (o.skiers) for (const s of skiers.list) { ctx.fillStyle = LEVELS[s.skill].css; ctx.fillRect(s.x - px(2), s.z - px(2), px(4), px(4)); }
@@ -401,8 +403,13 @@ const EQ = {
   route_acces: { label: "🛣️ Route d'accès (18 €/m)", cost: 0 },
 };
 Object.assign(EQ, AVAL_EQ);                              // paravalanche + déclencheur d'avalanche
+/* Restos et hôtels (modèles OBJ) : cap = couverts (resto) ou lits (hôtel) */
+const LODGE = { resto_moyen: { kind: "resto", cap: 140, cost: 90000, label: "🍽️ Chalet-restaurant (140 couverts)" }, resto_grand: { kind: "resto", cap: 260, cost: 180000, label: "🍽️ Resto panoramique (260 couverts)" },
+  hotel_petit: { kind: "hotel", cap: 30, cost: 120000, label: "🏨 Petit hôtel chalet (30 lits)" }, hotel_moyen: { kind: "hotel", cap: 80, cost: 300000, label: "🏨 Hôtel de ski (80 lits)" }, hotel_grand: { kind: "hotel", cap: 180, cost: 700000, label: "🏨 Grand hôtel de luxe (180 lits)" } };
+for (const [k, v] of Object.entries(LODGE)) EQ[k] = { label: v.label, cost: v.cost };
+const isLodge = (t) => t in LODGE, isResto = (t) => t === "restaurant" || LODGE[t]?.kind === "resto", isHotel = (t) => LODGE[t]?.kind === "hotel";
 let aval = null;
-const mk = (t) => (AVAL_EQ[t] ? makeAvalProp(t) : isBuilding(t) ? makeBuilding(t) : isStop(t) ? makeStop(t) : t === "passage_pieton" ? makeCrosswalk(road.W) : t === "plan_pistes" ? makePlanSign() : t === "restaurant" ? makeRestaurant() : makeProp(t));
+const mk = (t) => (AVAL_EQ[t] ? makeAvalProp(t) : isBuilding(t) ? makeBuilding(t) : isStop(t) ? makeStop(t) : t === "passage_pieton" ? makeCrosswalk(road.W) : t === "plan_pistes" ? makePlanSign() : t === "restaurant" ? makeRestaurant() : LODGE[t] ? makeModel(t) : makeProp(t));
 /* route : les arrêts se collent au bord de la route, face à elle ; le passage piéton se pose sur la chaussée */
 function spurNear(x, z) {                                // point le plus proche d'une route d'accès construite
   let best = null;
@@ -426,10 +433,10 @@ function snapEq(type, x, z) {
 }
 let eqs = [], ebuild = null, selObj = null, objEl = null;
 const eqName = (e) => e.name || EQ[e.type].label;
-const canClose = (e) => isStop(e.type) || e.type === "restaurant" || e.type === "canon_a_neige";
+const canClose = (e) => isStop(e.type) || e.type === "restaurant" || isLodge(e.type) || e.type === "canon_a_neige";
 function setEqClosed(e, v) {
   if (e.type === "canon_a_neige") e.on = !v; else e.closed = !!v;
-  if (!e.sign && (isStop(e.type) || e.type === "restaurant")) { const m = new THREE.Mesh(new THREE.BoxGeometry(5, 1, 0.3), new THREE.MeshBasicMaterial({ color: 0xd8323b })); m.position.set(0, 4.5, 0); e.o.add(m); e.sign = m; }
+  if (!e.sign && (isStop(e.type) || e.type === "restaurant" || isLodge(e.type))) { const m = new THREE.Mesh(new THREE.BoxGeometry(5, 1, 0.3), new THREE.MeshBasicMaterial({ color: 0xd8323b })); m.position.set(0, MODEL_SIZE[e.type] ? MODEL_SIZE[e.type].h + 1.5 : 4.5, 0); e.o.add(m); e.sign = m; }
   if (e.sign) e.sign.visible = !!e.closed;
   if (isStop(e.type) && e.stop) traffic.recount?.();
   refreshEq(); updateEquip(); refreshObj();
@@ -445,11 +452,12 @@ function addEq(type, x, z, yaw = 0, on = true, user = false, pts = null) {
   else if (type === "passage_pieton") { const sc = spurNear(x, z); if (sc && sc.d < road.near(x, z).d) e.spur = true; else e.cw = road.addCrosswalk(x, z); }
   else if (type === "plan_pistes") markPlan();
   else if (type === "restaurant") { e.pad = height.level(x, z, yaw, 9, 8); o.position.y = e.pad ? e.pad.y : o.position.y; }
+  else if (isLodge(type)) { const S = MODEL_SIZE[type]; e.pad = height.level(x, z, yaw, S.w / 2 + 3, S.d / 2 + 1.5); o.position.y = e.pad ? e.pad.y : o.position.y; }
   else if (AVAL_EQ[type]) { /* pas d'effet visuel particulier : géré par avalanche.js */ }
   else if (fx) { if (type === "lampadaire_piste_ski") { fx.addLamp(e); fx.setNight(nightT); } else fx.addCannon(e); }
   refreshEq(); updateEquip(); return e;
 }
-function removeEq(e) { if (selObj?.o === e) closeObj(); if (e.type === "route_acces") { height.unlevel(e.pad); e.o.userData.geo?.dispose(); setTimeout(clearTrees, 0); } if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant") height.unlevel(e.pad); else if (e.type !== "route_acces" && e.type !== "passage_pieton" && !AVAL_EQ[e.type]) fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
+function removeEq(e) { if (selObj?.o === e) closeObj(); if (e.type === "route_acces") { height.unlevel(e.pad); e.o.userData.geo?.dispose(); setTimeout(clearTrees, 0); } if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) height.unlevel(traffic.removeStop(e)); else if (e.cw) road.removeCrosswalk(e.cw); else if (e.type === "restaurant" || isLodge(e.type)) height.unlevel(e.pad); else if (e.type !== "route_acces" && e.type !== "passage_pieton" && !AVAL_EQ[e.type]) fx?.remove(e); scene.remove(e.o); eqs = eqs.filter((x) => x !== e); refreshEq(); updateEquip(); }
 function clearEq() { fleet?.reset(); traffic?.clear(); eqs.forEach((e) => { if (isBuilding(e.type)) fleet?.removeBuilding(e); else if (isStop(e.type)) traffic.removeStop(e); else if (e.cw) road?.removeCrosswalk(e.cw); else if (e.type !== "route_acces" && e.type !== "passage_pieton" && !AVAL_EQ[e.type]) fx?.remove(e); scene.remove(e.o); }); eqs = []; refreshEq(); }
 /* Effets de jeu : une piste éclairée reste skiable la nuit ; les canons en marche près d'une piste attirent plus de monde */
 function updateEquip() {
@@ -457,7 +465,7 @@ function updateEquip() {
   const lamps = eqs.filter((e) => e.type === "lampadaire_piste_ski"), guns = eqs.filter((e) => e.type === "canon_a_neige" && e.on && season !== "ete");
   const near = (e, p, r) => { for (let i = 0; i < p.path.length; i += 2) { const q = p.path[i]; if ((q.x - e.x) ** 2 + (q.z - e.z) ** 2 < r * r) return true; } return false; };
   for (const p of pistes) { p.lit = lamps.some((e) => near(e, p, 30)); p.snowy = guns.some((e) => near(e, p, 60)); }
-  skiers.bonus = (1 + Math.min(0.5, 0.1 * guns.filter((e) => pistes.some((p) => near(e, p, 60))).length)) * (1 + 0.08 * Math.min(3, eqs.filter((e) => e.type === "restaurant" && !e.closed).length));
+  skiers.bonus = (1 + Math.min(0.5, 0.1 * guns.filter((e) => pistes.some((p) => near(e, p, 60))).length)) * (1 + 0.08 * Math.min(3, eqs.filter((e) => isResto(e.type) && !e.closed).length)) * (1 + 0.04 * Math.min(3, eqs.filter((e) => isHotel(e.type) && !e.closed).length));
   if (!$("tablet").classList.contains("hidden") || true) refreshPistes();
 }
 function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; } }
@@ -473,7 +481,7 @@ function refreshEq() {
   if (!eqs.length) box.innerHTML = '<p class="empty">Aucun équipement posé.</p>';
   for (const e of eqs) {
     const r = document.createElement("div"); r.className = "prow";
-    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${eqName(e)}${e.closed ? " · ⛔ fermé" : ""}${isBuilding(e.type) || e.type === "route_acces" ? (e.len ? " · " + Math.round(e.len) + " m" : "") : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
+    const b = document.createElement("button"); b.className = "pname"; b.innerHTML = `<span>${eqName(e)}${e.closed ? " · ⛔ fermé" : ""}${isBuilding(e.type) || e.type === "route_acces" ? (e.len ? " · " + Math.round(e.len) + " m" : "") : e.type === "canon_a_neige" ? (season === "ete" ? " · à l'arrêt (été)" : e.on ? " · en marche" : " · arrêté") : isResto(e.type) || isLodge(e.type) ? "" : " · s'allume la nuit"}</span><span>${Math.round(e.x)} ; ${Math.round(e.z)}</span>`;
     b.onclick = () => { closeAll(); if (mode === "orbit") { controls.target.set(e.x, height(e.x, e.z), e.z); camera.position.set(e.x + 25, height(e.x, e.z) + 18, e.z + 25); } };
     const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => delEq(e);
     const ed = document.createElement("button"); ed.className = "btn mini"; ed.textContent = "✎"; ed.title = "Renommer"; ed.onclick = () => renameEq(e);
@@ -660,6 +668,7 @@ const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
 const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
 const pisteCost = (lv, len) => Math.round((len * (30 + lv * 12)) / 10) * 10;
+let dayPeak = 0;
 const CROWD = 8;                                                    // chaque skieur affiché représente 8 clients : sinon une station de 100 skieurs ne rembourserait jamais ses remontées
 const RUN = { surface: 1.4, belt: 1, chair: 3.2, cabin: 5.6, tram: 9.6, funi: 10.8 };               // € par minute de marche
 function earn(cat, v) { bank.money += v; bank.today[cat] = (bank.today[cat] || 0) + v; }
@@ -694,6 +703,8 @@ function endOfDay() {
   if (sandbox && sbo.nocost) { /* bac à sable : pas de frais */ } else { if (sal) earn("Salaires", -sal); if (ent) earn("Entretien", -ent); }
   let inc = 0, exp = 0; for (const v of Object.values(bank.today)) v >= 0 ? (inc += v) : (exp -= v);
   bank.hist.push({ d: gameDay, inc: Math.round(inc), exp: Math.round(exp) }); if (bank.hist.length > 7) bank.hist.shift(); bank.today = {};
+  { const beds = eqs.filter((e) => isHotel(e.type) && !e.closed).reduce((a, e) => a + LODGE[e.type].cap, 0);        // nuitées : une part des clients du jour dort sur place
+    if (beds) { const guests = Math.min(beds, Math.round(dayPeak * CROWD * 0.15)), inc = Math.round(guests * 85 * (season === "ete" ? 0.7 : 1)); if (inc > 0) { earn("Hôtellerie", inc); toast(`🏨 Nuitées : ${guests} clients sur ${beds} lits (+${fmt(inc)})`); } } dayPeak = 0; }
   saveGame("auto", true);
   if (bank.money < 0) toast("⚠ Compte à découvert : tu ne peux plus rien construire.");
 }
@@ -886,6 +897,7 @@ function refreshObj() {
     const e = o, c = eqClosed(e);
     st.textContent = e.type === "canon_a_neige" ? (season === "ete" ? "À l'arrêt (été)" : c ? "⛔ Arrêté" : "✅ En marche") : canClose(e) ? (c ? "⛔ Fermé" : "✅ Ouvert") : e.type === "lampadaire_piste_ski" ? "S'allume la nuit" : EQ[e.type].label;
     if (isStop(e.type) && STOPS[e.type].kind === "car") st.textContent += ` · ${STOPS[e.type].cap} skieurs max`;
+    if (isLodge(e.type)) st.textContent += ` · ${LODGE[e.type].cap} ${isHotel(e.type) ? "lits (nuitées en fin de journée)" : "couverts (service 11 h 30 – 14 h)"}`;
     if (canClose(e)) mkb(e.type === "canon_a_neige" ? (c ? "Lancer" : "Arrêter") : c ? "Ouvrir" : "Fermer", () => setEqClosed(e, !c));
     if (e.type === "gazex") {
       st.textContent = `Pistes à portée : ${pistes.filter((p) => aval.near(p, e, 130)).map((p) => `${p.name} (${aval.info(p).pct} %)`).join(", ") || "aucune"} · Auto : ${e.auto ? "oui" : "non"}`;
@@ -1228,7 +1240,7 @@ function clockUI() {
 function minuteTick(quiet) {
   if (!playing) return;
   gameMin++;
-  runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs, free: sandbox }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
+  dayPeak = Math.max(dayPeak, skiers?.count || 0); runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs, free: sandbox }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
   if (gameMin >= 1440) { endOfDay(); gameMin = 0; gameDay++; sched.day = gameDay; if (skiers) skiers.revenue = 0; dayChanged(); }
   scheduleTick();
   if (!quiet) clockUI();
@@ -1340,7 +1352,8 @@ function rate() {
   const q = lifts.filter((l) => !l.building && l.running).map((l) => skiers.queued(l));
   const avgQ = q.length ? q.reduce((a, b) => a + b, 0) / q.length : 0;
   if (avgQ > 8) { v -= Math.min(1.4, (avgQ - 8) / 14); why.push("➖ Files d'attente trop longues"); } else if (q.length) { v += 0.3; why.push("➕ Peu d'attente aux remontées"); }
-  if (eqs.some((e) => e.type === "restaurant")) { v += 0.5; why.push("➕ Restaurant d'altitude"); } else why.push("➖ Pas de restaurant");
+  if (eqs.some((e) => isResto(e.type))) { v += 0.5; why.push("➕ Restaurant d'altitude"); } else why.push("➖ Pas de restaurant");
+  if (eqs.some((e) => isHotel(e.type) && !e.closed)) { v += 0.3; why.push("➕ Hôtel sur place"); }
   const lv = new Set(pistes.map((p) => p.lv)); if (lv.size >= 3) { v += 0.4; why.push("➕ Pistes pour tous les niveaux"); } else why.push("➖ Pistes peu variées (vise 3 niveaux)");
   const gm = pistes.length ? pistes.reduce((a, p) => a + (p.groom || 0) * (p.gprog || 0), 0) / pistes.length : 0; if (gm > 0.5) { v += 0.3; why.push("➕ Pistes damées"); }
   if (skiers.stats.unattended) { v -= Math.min(1, 0.25 * skiers.stats.unattended); why.push("➖ Blessés laissés sans secours"); }
@@ -1364,8 +1377,8 @@ setInterval(() => { if (playing) goalsTick(); }, 1000);
 
 /* Restaurants : à midi, une partie des skieurs déjeune (≈ 56 € de recette par skieur et par jour, plafonné par les couverts) */
 function restoTick(gm) {
-  const n = eqs.filter((e) => e.type === "restaurant").length; if (!n || !skiers.count || gameMin < 690 || gameMin > 840) return;
-  const guests = Math.min(80 * n, skiers.count * 0.5); earn("Restauration", (guests / 150) * 14 * CROWD * gm);
+  const cap = eqs.filter((e) => isResto(e.type) && !e.closed).reduce((a, e) => a + (e.type === "restaurant" ? 80 : LODGE[e.type].cap), 0); if (!cap || !skiers.count || gameMin < 690 || gameMin > 840) return;
+  const guests = Math.min(cap, skiers.count * 0.5); earn("Restauration", (guests / 150) * 14 * CROWD * gm);
 }
 function faultTick(gm) {
   if (sandbox && sbo.safe) return;
