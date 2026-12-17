@@ -12,6 +12,7 @@ import { MiniGame } from "./minigame.js";
 import { Tuto } from "./tuto.js";
 import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { AVAL_EQ, makeAvalProp, Avalanche } from "./avalanche.js";
+import { Construire } from "./construire.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
 const $ = (id) => document.getElementById(id);
@@ -483,6 +484,8 @@ function refreshEq() {
   }
 }
 for (const [k, v] of Object.entries(EQ)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = v.label; b.onclick = () => startEq(k); $("eq-build").append(b); }
+/* App « Construire » : aperçus 3D et déblocages (construire.js) */
+const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, money: bank.money }) });
 
 /* ---------- Commandes tactiles : joystick, regard au doigt, boutons d'action ---------- */
 const joy = { x: 0, y: 0 }, hold = { up: 0, dn: 0 };
@@ -990,7 +993,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1140,6 +1143,7 @@ function startGame(data, kind) {
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); if (j.sn !== undefined) np.snow = j.sn; }
+  cons.load(data?.cn);
   for (const [t, x, z, y, on, pp, cl, nmq, au] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (au) ne.auto = true; if (cl) setEqClosed(ne, true); } }
   refreshPistes(); refreshUI();
   for (const j of data?.courses || []) if (j.pts) { const pl = planTrack(j.pts, !!j.loop); if (pl) addCourse(pl, j.pts, !!j.loop, j.g, j.left || 0); }
@@ -1222,7 +1226,7 @@ function clockUI() {
 function minuteTick(quiet) {
   if (!playing) return;
   gameMin++;
-  runningCosts(); restoTick(1); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
+  runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
   if (gameMin >= 1440) { endOfDay(); gameMin = 0; gameDay++; sched.day = gameDay; if (skiers) skiers.revenue = 0; dayChanged(); }
   scheduleTick();
   if (!quiet) clockUI();
@@ -1243,6 +1247,7 @@ function showView(n) {
   if (n === "finances") finUI(true);
   if (n === "objectifs") goalsTick();
   if (n === "ouverture") refreshOuv();
+  if (n === "construire") cons.open(); else cons.stopLive();
   if (n === "appel") setTimeout(() => $("ph-input").focus(), 380);
 }
 document.querySelectorAll("[data-app]").forEach((b) => (b.onclick = () => showView(b.dataset.app)));
