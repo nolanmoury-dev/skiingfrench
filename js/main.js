@@ -492,7 +492,6 @@ function refreshEq() {
     box.append(r);
   }
 }
-for (const [k, v] of Object.entries(EQ)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = v.label; b.onclick = () => startEq(k); $("eq-build").append(b); }
 /* App « Construire » : aperçus 3D et déblocages (construire.js) */
 const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, free: sandbox }) });
 
@@ -1333,7 +1332,7 @@ const PANNES = ["défaut du variateur", "capteur de tension du câble", "usure d
 const repairCost = (l) => Math.round((600 + 3 * l.L + (l.T.detach ? 600 : 0) + (l.T.kind === "cabin" ? 900 : 0)) * (l.windBroke ? 3 : 1) / 50) * 50, revCost = (l) => Math.round(repairCost(l) * 0.5 / 50) * 50;
 /* Objectifs (guide de départ puis défis récompensés) et avis des clients */
 const GOALS = [
-  ["Pose un arrêt de bus, une gare routière ou un parking au bord de la route (Équipements)", () => traffic.stops.length > 0, 5000],
+  ["Pose un arrêt de bus, une gare routière ou un parking au bord de la route (Construire)", () => traffic.stops.length > 0, 5000],
   ["Construis une remontée (Remontées)", () => lifts.length > 0, 5000],
   ["Trace une piste desservie par ta remontée (Pistes)", () => pistes.length > 0, 5000],
   ["Démarre la remontée depuis son pupitre", () => lifts.some((l) => l.running && !l.building), 5000],
@@ -1594,23 +1593,23 @@ const appGet = (app, text, final) => {                     // chemin guidé : ta
 };
 const scrolled = new WeakSet(), btn = (el, text) => { if (el && !scrolled.has(el)) { scrolled.add(el); el.scrollIntoView?.({ block: "center" }); } return { el, text }; };
 const canvasHole = (pt, text) => () => (tabletOpen() ? { el: document.querySelector("#tablet [data-close]"), text: "Ferme la tablette pour poser ça sur la montagne." } : { rect: holeAt(pt()), text });
-const eqBtn = (e) => [...$("eq-build").children].find((b) => b.textContent.startsWith(e));
+const eqBtn = (e) => { const k = Object.keys(EQ).find((q) => EQ[q].label.startsWith(e)); return k ? cons.cardFor(k) : null; };
 let tutoGift = false, tutoGroom = false;
 const speedEl = () => { const b = $("btn-speed"); return b && b.getBoundingClientRect().width > 0 ? b : document.querySelector("[data-ts]") || b; };   // bouton de vitesse du temps (haut gauche)
 const has = (t) => !!fleet?.buildings.some((q) => q.type === t);
 function eqTuto(type, emoji, label, ptFn, pick) {
   const ok = () => has(type);
   return [
-    { ok: () => ok() || (tabletOpen() && curView() === "eq") || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Équipements.") },
-    { ok: () => ok() || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Équipements.", () => btn(eqBtn(emoji), pick)) },
+    { ok: () => ok() || (tabletOpen() && curView() === "eq") || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Construire.") },
+    { ok: () => ok() || ebuild?.type === type, get: () => appGet("eq", "Ouvre l'app Construire.", () => btn(eqBtn(emoji), pick)) },
     { enter: tutoCam, requires: () => ok() || ebuild?.type === type, ok, get: canvasHole(() => ptFn(tutoPts().M), `Clique ici pour poser : ${label}.`) },
   ];
 }
 const tutoSteps = [
   { info: "C'est parti", get: () => ({ text: "Bienvenue à SkiingFrench ! Je te guide pour ouvrir ta station : un arrêt de bus, un entrepôt à camions, une remontée, une piste, puis on démarre. Tout sera assombri sauf l'endroit où cliquer." }) },
   { ok: () => tabletOpen() || ebuild || build || pbuild || traffic.stops.length, get: () => ({ el: $("btn-tab"), text: "Ouvre la tablette de gestion (bouton « Tablette » ou touche , )." }) },
-  { ok: () => (tabletOpen() && curView() === "eq") || ebuild || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.") },
-  { ok: () => ebuild?.type === "arret_bus" || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Équipements.", () => btn(eqBtn("🚏"), "Choisis « Arrêt de bus ». Les skieurs arrivent par la route.")) },
+  { ok: () => (tabletOpen() && curView() === "eq") || ebuild || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Construire.") },
+  { ok: () => ebuild?.type === "arret_bus" || traffic.stops.length, get: () => appGet("eq", "Ouvre l'app Construire.", () => btn(eqBtn("🚏"), "Choisis « Arrêt de bus ». Les skieurs arrivent par la route.")) },
   { enter: () => { tp = null; tutoPts(); tutoCam(); }, requires: () => ebuild?.type === "arret_bus" || traffic.stops.length, ok: () => traffic.stops.length > 0,
     get: canvasHole(() => tutoPts().R, "Clique sur la route : l'arrêt se colle au bord, face à la route.") },
   { info: "Compris", get: () => ({ text: "Avant toute remontée, il faut un entrepôt : ses camions vont sur chaque chantier et construisent la remontée. Sans entrepôt, pas de remontée ! On le pose d'abord." }) },
