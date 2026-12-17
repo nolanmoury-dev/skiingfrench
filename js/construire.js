@@ -24,13 +24,13 @@ export const CATALOG = [
   ] },
   { cat: "Restos", icon: "🍽️", items: [
     { id: "restaurant", label: "Resto d'altitude", sub: "80 couverts", type: "restaurant" },
-    { id: "resto_moyen", label: "Chalet-restaurant", sub: "2 étages, terrasse", model: "resto_moyen", step: 3 },
-    { id: "resto_grand", label: "Resto panoramique", sub: "façade vitrée, grande terrasse", model: "resto_grand", step: 3 },
+    { id: "resto_moyen", label: "Chalet-restaurant", sub: "2 étages, terrasse · 140 couverts", model: "resto_moyen", type: "resto_moyen" },
+    { id: "resto_grand", label: "Resto panoramique", sub: "façade vitrée · 260 couverts", model: "resto_grand", type: "resto_grand" },
   ] },
   { cat: "Hôtels", icon: "🏨", items: [
-    { id: "hotel_petit", label: "Petit hôtel chalet", sub: "3 étages", model: "hotel_petit", step: 3 },
-    { id: "hotel_moyen", label: "Hôtel de ski", sub: "5 étages", model: "hotel_moyen", step: 3 },
-    { id: "hotel_grand", label: "Grand hôtel de luxe", sub: "7 étages, spa", model: "hotel_grand", step: 3 },
+    { id: "hotel_petit", label: "Petit hôtel chalet", sub: "3 étages · 30 lits", model: "hotel_petit", type: "hotel_petit" },
+    { id: "hotel_moyen", label: "Hôtel de ski", sub: "5 étages · 80 lits", model: "hotel_moyen", type: "hotel_moyen" },
+    { id: "hotel_grand", label: "Grand hôtel de luxe", sub: "7 étages, spa · 180 lits", model: "hotel_grand", type: "hotel_grand" },
   ] },
   { cat: "Neige", icon: "❄️", items: [
     { id: "canon_a_neige", label: "Canon à neige", sub: "pistes basses ; glacier en été (plus cher)", type: "canon_a_neige" },
@@ -109,15 +109,17 @@ export class Construire {
     for (const it of ALL) {
       if (s.seen[it.id]) continue;
       const u = this.status(it, ctx); if (u.state !== "ok" && u.state !== "soonok") continue;
-      if (it.type || it.tier) { s.seen[it.id] = 1; continue; }                                  // déjà dans le jeu : pas de message
-      s.seen[it.id] = 1; changed = true; this.api.toast(`🔓 Nouveau à construire : ${it.label}${it.step ? ` (disponible à la pose à l'étape ${it.step})` : ""}`);
+      if (!UNLOCK[it.id] && (it.type || it.tier)) { s.seen[it.id] = 1; continue; }              // déjà dans le jeu : pas de message
+      s.seen[it.id] = 1; changed = true; this.api.toast(`🔓 Nouveau à construire : ${it.label}${it.step ? ` (pose à l'étape ${it.step})` : " (Construire → " + it.cat + ")"}`);
     }
     if (changed && this.isOpen()) this.render();
   }
   tierInfo(it, ctx) { const built = (ctx.eqs || []).filter((e) => e.type.startsWith("parking") && levelOf(e.type) === it.tier).length, total = Math.floor(this.fullCount(it.from) / PARK_PER_TIER); return { built, total, avail: total - built }; }
   /* peut-on poser ce type maintenant ? (garde-fou appelé par le jeu) */
   canBuild(type) {
-    const it = ALL.find((x) => x.type === type), ctx = this.api.ctx(); if (!it?.tier || ctx.free) return { ok: true };
+    const it = ALL.find((x) => x.type === type), ctx = this.api.ctx(); if (!it || ctx.free) return { ok: true };
+    if (UNLOCK[it.id]) { const pk = Math.max(this.state.peak, ctx.peak || 0); return pk >= UNLOCK[it.id].peak ? { ok: true } : { ok: false, msg: `🔒 ${it.label} : atteins ${UNLOCK[it.id].peak} skieurs en même temps pour le débloquer (record : ${pk}).` }; }
+    if (!it.tier) return { ok: true };
     const a = this.tierInfo(it, ctx); if (a.avail > 0) return { ok: true };
     const n = this.fullCount(it.from) % PARK_PER_TIER, prev = it.from === 1 ? "de base" : `${it.from} niveaux`;
     return { ok: false, msg: `🔒 ${it.label} : remplis ${PARK_PER_TIER - n} parking${PARK_PER_TIER - n > 1 ? "s" : ""} ${prev} de plus (${n} / ${PARK_PER_TIER}) pour débloquer la mise à jour.` };
@@ -132,7 +134,7 @@ export class Construire {
       return { state: "lock", text: `Parkings ${name} pleins : ${n % PARK_PER_TIER} / ${PARK_PER_TIER} pour le prochain · ${a.built} déjà posé${a.built > 1 ? "s" : ""}`, frac: (n % PARK_PER_TIER) / PARK_PER_TIER };
     }
     const u = UNLOCK[it.id];
-    if (u?.peak) { const ok = pk >= u.peak, txt = `Affluence : record ${pk} / ${u.peak} skieurs en même temps`; return { state: ok ? (it.step ? "soonok" : "ok") : "lock", text: ok && it.step ? `Débloqué · constructible à l'étape ${it.step}` : txt, frac: Math.min(1, pk / u.peak) }; }
+    if (u?.peak) { const ok = ctx.free || pk >= u.peak, txt = `Affluence : record ${pk} / ${u.peak} skieurs en même temps`; return { state: ok ? (it.step ? "soonok" : "ok") : "lock", text: ok ? (it.step ? `Débloqué · constructible à l'étape ${it.step}` : "Disponible") : txt, frac: ctx.free ? 1 : Math.min(1, pk / u.peak) }; }
     if (it.step) return { state: "soon", text: `Arrive à l'étape ${it.step}`, frac: 0 };
     return { state: "ok", text: "Disponible", frac: 1 };
   }
