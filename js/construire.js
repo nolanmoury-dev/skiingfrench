@@ -32,8 +32,23 @@ export const CATALOG = [
     { id: "hotel_moyen", label: "Hôtel de ski", sub: "5 étages · 80 lits", model: "hotel_moyen", type: "hotel_moyen" },
     { id: "hotel_grand", label: "Grand hôtel de luxe", sub: "7 étages, spa · 180 lits", model: "hotel_grand", type: "hotel_grand" },
   ] },
-  { cat: "Neige", icon: "❄️", items: [
+  { cat: "Transport", icon: "🚌", items: [
+    { id: "arret_bus", label: "Arrêt de bus", sub: "25 skieurs par bus", type: "arret_bus" },
+    { id: "gare_routiere", label: "Gare routière", sub: "80 skieurs par bus", type: "gare_routiere" },
+    { id: "passage_pieton", label: "Passage piéton", sub: "à poser sur la route", type: "passage_pieton" },
+    { id: "route_acces", label: "Route d'accès", sub: "18 € le mètre, tu traces le chemin", type: "route_acces" },
+  ] },
+  { cat: "Services", icon: "🚚", items: [
+    { id: "entrepot", label: "Entrepôt à camions", sub: "chantiers de la station", type: "entrepot" },
+    { id: "garage", label: "Garage de dameuses", sub: "damage des pistes", type: "garage" },
+    { id: "poste", label: "Poste de secours", sub: "motoneige et hélicoptère", type: "poste" },
+    { id: "plan_pistes", label: "Plan des pistes", sub: "panneau", type: "plan_pistes" },
+  ] },
+  { cat: "Neige & sécurité", icon: "❄️", items: [
     { id: "canon_a_neige", label: "Canon à neige", sub: "pistes basses ; glacier en été (plus cher)", type: "canon_a_neige" },
+    { id: "lampadaire_piste_ski", label: "Lampadaire de piste", sub: "ski de nuit", type: "lampadaire_piste_ski" },
+    { id: "paravalanche", label: "Paravalanche", sub: "filets pare-neige", type: "paravalanche" },
+    { id: "gazex", label: "Déclencheur Gazex", sub: "purge la neige instable", type: "gazex" },
   ] },
   { cat: "Snowpark", icon: "🛹", items: [
     { id: "portique_snowpark", label: "Portique d'entrée", model: "portique_snowpark", step: 5 },
@@ -73,6 +88,7 @@ const CSS = `
 .cn-detail canvas{width:100%;height:230px;display:block;border-radius:8px;background:rgba(120,160,210,.18)}
 .cn-detail h3{margin:8px 0 2px}.cn-detail p{margin:4px 0;font-size:13px;opacity:.9}
 .cn-detail .cn-go{margin-top:8px}
+.cn-pane{margin-top:6px}
 .cn-bar{height:7px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden;margin-top:4px}.cn-bar i{display:block;height:100%;background:#1f6bd1}
 `;
 
@@ -81,13 +97,22 @@ export class Construire {
   constructor(api) {
     this.api = api; this.state = { peak: 0, full: [], seen: {} }; this.cat = CATALOG[0].cat; this.sel = null; this.thumbs = {};
     const st = document.createElement("style"); st.textContent = CSS; document.head.append(st);
-    const home = document.querySelector('.t-view[data-view="home"]'), eqBtn = home?.querySelector('button.app[data-app="eq"]');
-    const b = document.createElement("button"); b.className = "app"; b.dataset.app = "construire"; b.innerHTML = "<i>🏗️</i><span>Construire</span>";
-    if (eqBtn) eqBtn.after(b); else home?.querySelector(".app")?.parentNode.append(b);
-    const v = document.createElement("div"); v.className = "t-view hidden"; v.dataset.view = "construire";
-    v.innerHTML = '<header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Construire</h2></header><section class="block"><div class="cn-tabs"></div><div class="cn-grid"></div><div class="cn-detail hidden"></div></section>';
-    (document.querySelector('.t-view[data-view="eq"]') || home).after(v);
-    this.view = v; this.tabs = v.querySelector(".cn-tabs"); this.grid = v.querySelector(".cn-grid"); this.detail = v.querySelector(".cn-detail");
+    const home = document.querySelector('.t-view[data-view="home"]'), b = home?.querySelector('button.app[data-app="eq"]');
+    if (b) b.innerHTML = "<i>🏗️</i><span>Construire</span>";                        // remplace l'ancienne app Équipements
+    let v = document.querySelector('.t-view[data-view="eq"]'); const eqList = document.getElementById("eq-list"), eqBuild = document.getElementById("eq-build");
+    if (!v) { v = document.createElement("div"); v.className = "t-view hidden"; v.dataset.view = "eq"; home.after(v); }
+    v.innerHTML = '<header class="t-apphead"><button class="t-back">‹ Accueil</button><h2>Construire</h2></header><section class="block"><div class="cn-tabs"></div><div class="cn-grid"></div><div class="cn-detail hidden"></div><div class="cn-pane cn-mine hidden"><p class="empty">Clique sur la montagne pour poser (un clic = une pose ; Maj + clic pour en poser plusieurs). Cliquer sur un équipement posé en ouvre la fiche.</p></div><div class="cn-pane cn-courses hidden"></div></section>';
+    this.view = v; this.title = v.querySelector("h2"); this.tabs = v.querySelector(".cn-tabs"); this.grid = v.querySelector(".cn-grid"); this.detail = v.querySelector(".cn-detail");
+    this.mine = v.querySelector(".cn-mine"); this.courses = v.querySelector(".cn-courses");
+    if (eqList) this.mine.prepend(eqList);                                           // liste des équipements posés
+    if (eqBuild) { eqBuild.replaceChildren(); this.courses.append(eqBuild); }        // le bloc « Courses » (biathlon) s'accroche ici
+  }
+  /* guide du tutoriel : renvoie l'élément à montrer pour poser `type` (onglet → carte → bouton Construire) */
+  cardFor(type) {
+    const it = ALL.find((x) => x.type === type); if (!it) return null;
+    if (this.cat !== it.cat) return [...this.tabs.children].find((t) => t.dataset.cat === it.cat) || null;
+    if (this.sel?.id !== it.id) return [...this.grid.children].find((c) => c.dataset.id === it.id) || null;
+    return this.detail.querySelector(".cn-go");
   }
 
   /* ---------- Progression ---------- */
@@ -140,7 +165,13 @@ export class Construire {
   }
 
   /* ---------- Aperçus 3D ---------- */
-  object(it) { const o = it.model ? makeModel(it.model) : this.api.mk(it.type); return o; }
+  object(it) {
+    if (it.model) return makeModel(it.model);
+    try { const o = this.api.mk(it.type); if (o && (o.children.length || o.isMesh)) return o; } catch {}
+    const g = new THREE.Group(), road = new THREE.Mesh(new THREE.BoxGeometry(9, 0.2, 24), new THREE.MeshStandardMaterial({ color: 0x3b4049 })); road.position.y = 0.1; g.add(road);     // aperçu de secours (ex. route d'accès)
+    for (let z = -10; z < 10; z += 5) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 2), new THREE.MeshBasicMaterial({ color: 0xf3f1e2 })); l.position.set(0, 0.23, z); g.add(l); }
+    return g;
+  }
   static frame(o, cam) {
     const box = new THREE.Box3().setFromObject(o), c = box.getCenter(new THREE.Vector3()), r = box.getBoundingSphere(new THREE.Sphere()).radius || 5;
     const d = (r / Math.sin((cam.fov * Math.PI) / 360)) * 1.02;
@@ -185,11 +216,17 @@ export class Construire {
   /* ---------- Interface ---------- */
   open() { this.render(); }
   render() {
-    this.tabs.replaceChildren(); const ctx = this.api.ctx();
-    for (const c of CATALOG) { const b = document.createElement("button"); b.textContent = `${c.icon} ${c.cat}`; b.className = c.cat === this.cat ? "on" : ""; b.onclick = () => { this.cat = c.cat; this.sel = null; this.render(); }; this.tabs.append(b); }
+    this.tabs.replaceChildren(); const ctx = this.api.ctx(), special = this.cat === "__mine" || this.cat === "__courses";
+    const tab = (cat, txt) => { const b = document.createElement("button"); b.textContent = txt; b.dataset.cat = cat; b.className = cat === this.cat ? "on" : ""; b.onclick = () => { this.cat = cat; this.sel = null; this.render(); }; this.tabs.append(b); };
+    for (const c of CATALOG) tab(c.cat, `${c.icon} ${c.cat}`);
+    tab("__courses", "🏁 Courses"); tab("__mine", "📋 Posés");
+    const cur = CATALOG.find((c) => c.cat === this.cat);
+    this.title.textContent = "Construire › " + (this.cat === "__mine" ? "Posés" : this.cat === "__courses" ? "Courses" : this.cat) + (this.sel ? " › " + this.sel.label : "");
+    this.grid.classList.toggle("hidden", special); this.mine.classList.toggle("hidden", this.cat !== "__mine"); this.courses.classList.toggle("hidden", this.cat !== "__courses");
     this.grid.replaceChildren();
+    if (special) { this.stopLive(); this.detail.classList.add("hidden"); return; }
     for (const it of ALL.filter((x) => x.cat === this.cat)) {
-      const u = this.status(it, ctx), b = document.createElement("button"); b.className = "cn-card" + (this.sel?.id === it.id ? " sel" : "");
+      const u = this.status(it, ctx), b = document.createElement("button"); b.className = "cn-card" + (this.sel?.id === it.id ? " sel" : ""); b.dataset.id = it.id; if (it.type) b.dataset.type = it.type;
       const badge = { ok: ["ok", "Disponible"], soonok: ["ok", "Débloqué"], lock: ["lock", "🔒 Verrouillé"], soon: ["soon", it.step ? "Bientôt" : "—"] }[u.state];
       b.innerHTML = `<div class="cn-ph"></div><div class="cn-t"><b>${it.label}</b>${it.sub ? `<small>${it.sub}</small>` : ""}<span class="cn-badge ${badge[0]}">${badge[1]}</span></div>`;
       b.onclick = () => { this.sel = it; this.render(); }; this.grid.append(b);
