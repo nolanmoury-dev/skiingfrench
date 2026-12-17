@@ -72,7 +72,7 @@ export const STOPS = {
   parking: { label: "🅿️ Parking", cap: 60, hw: 19, hd: 10, kind: "car" },
 };
 const FLOOR_H = 4.2, RAMP_X = 18, LANE_Z = 10.5, RAMP_L = 36;           // parkings à étages : hauteur d'un niveau, rampes empilées en hélice le long de la façade
-for (const n of [3, 4, 5]) STOPS["parking" + n] = { label: `🏢 Parking ${n} étages`, cap: 60 * n, hw: 23, hd: 12.5, kind: "car", floors: n };
+for (const n of [2, 3, 4, 5]) STOPS["parking" + n] = { label: n === 2 ? "🏢 Parking double" : `🏢 Parking ${n} étages`, cap: 60 * n, hw: 23, hd: 12.5, kind: "car", floors: n };
 export const isStop = (t) => t in STOPS;
 export const PARK_SLOTS = (() => { const s = []; for (const row of [-1, 1]) for (let i = 0; i < 10; i++) s.push({ x: -14.4 + i * 3.2, z: row * 5.6, yaw: row > 0 ? PI : 0 }); return s; })();   // places (repère local)
 
