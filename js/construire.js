@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
 
 /* App « Construire » de la tablette : catalogue par catégories, aperçu 3D de chaque construction, déblocages.
-   Étape 1 : le système (aperçus, progression, sauvegarde). Les bâtiments déjà dans le jeu se posent d'ici ;
+   Étapes 1-2 : aperçus, progression, parkings par paliers (2 pleins d'un niveau = 1 du niveau au-dessus). Les bâtiments déjà dans le jeu se posent d'ici ;
    les nouveautés (restos/hôtels : étape 3, snowpark : étape 5, luge : étape 6) s'affichent avec leur aperçu et leur déblocage. */
 
 /* ---- Réglages de déblocage (à ajuster ici) ---- */
@@ -17,7 +17,7 @@ export const PARK_PER_TIER = 2;                                                 
 export const CATALOG = [
   { cat: "Parkings", icon: "🅿️", items: [
     { id: "parking", label: "Parking de base", sub: "60 places", type: "parking" },
-    { id: "parking2", label: "Parking double", sub: "2 niveaux · 120 places", step: 2, tier: 2, from: 1 },
+    { id: "parking2", label: "Parking double", sub: "2 niveaux · 120 places", type: "parking2", tier: 2, from: 1 },
     { id: "parking3", label: "Parking 3 étages", sub: "180 places", type: "parking3", tier: 3, from: 2 },
     { id: "parking4", label: "Parking 4 étages", sub: "240 places", type: "parking4", tier: 4, from: 3 },
     { id: "parking5", label: "Parking 5 étages", sub: "300 places", type: "parking5", tier: 5, from: 4 },
@@ -102,24 +102,34 @@ export class Construire {
     for (const st of ctx.stops || []) {
       if (st.S.kind !== "car" || st.e.closed || !st.cars.every(Boolean)) continue;          // parking plein = toutes les places occupées
       const k = keyOf(st.e), lv = st.S.floors || 1;
-      if (!s.full.some(([, kk]) => kk === k)) { s.full.push([lv, k]); changed = true; this.api.toast(`🅿️ Un parking est plein (${this.fullCount(lv)} / ${PARK_PER_TIER}) : la mise à jour des parkings approche.`); }
+      if (!s.full.some(([, kk]) => kk === k)) { s.full.push([lv, k]); changed = true; const n = this.fullCount(lv), nx = ALL.find((x) => x.tier === lv + 1);
+        if (nx && n % PARK_PER_TIER === 0) this.api.toast(`🅿️ Mise à jour des parkings : ${nx.label} débloqué ! (Construire → Parkings)`);
+        else if (nx) this.api.toast(`🅿️ Un parking est plein (${n % PARK_PER_TIER} / ${PARK_PER_TIER}) : encore ${PARK_PER_TIER - (n % PARK_PER_TIER)} pour débloquer ${nx.label}.`); }
     }
     for (const it of ALL) {
       if (s.seen[it.id]) continue;
       const u = this.status(it, ctx); if (u.state !== "ok" && u.state !== "soonok") continue;
-      if (it.type) { s.seen[it.id] = 1; continue; }                                  // déjà dans le jeu : pas de message
+      if (it.type || it.tier) { s.seen[it.id] = 1; continue; }                                  // déjà dans le jeu : pas de message
       s.seen[it.id] = 1; changed = true; this.api.toast(`🔓 Nouveau à construire : ${it.label}${it.step ? ` (disponible à la pose à l'étape ${it.step})` : ""}`);
     }
     if (changed && this.isOpen()) this.render();
+  }
+  tierInfo(it, ctx) { const built = (ctx.eqs || []).filter((e) => e.type.startsWith("parking") && levelOf(e.type) === it.tier).length, total = Math.floor(this.fullCount(it.from) / PARK_PER_TIER); return { built, total, avail: total - built }; }
+  /* peut-on poser ce type maintenant ? (garde-fou appelé par le jeu) */
+  canBuild(type) {
+    const it = ALL.find((x) => x.type === type), ctx = this.api.ctx(); if (!it?.tier || ctx.free) return { ok: true };
+    const a = this.tierInfo(it, ctx); if (a.avail > 0) return { ok: true };
+    const n = this.fullCount(it.from) % PARK_PER_TIER, prev = it.from === 1 ? "de base" : `${it.from} niveaux`;
+    return { ok: false, msg: `🔒 ${it.label} : remplis ${PARK_PER_TIER - n} parking${PARK_PER_TIER - n > 1 ? "s" : ""} ${prev} de plus (${n} / ${PARK_PER_TIER}) pour débloquer la mise à jour.` };
   }
   /* état d'un élément : ok (constructible) · soonok (débloqué, pas encore constructible) · lock (verrouillé) · soon (à venir) */
   status(it, ctx = this.api.ctx()) {
     const s = this.state, pk = Math.max(s.peak, ctx.peak || 0);
     if (it.tier) {                                                                   // parkings par paliers : 2 pleins du niveau d'avant → 1 au-dessus
-      const done = Math.floor(this.fullCount(it.from) / PARK_PER_TIER), built = (ctx.eqs || []).filter((e) => e.type.startsWith("parking") && levelOf(e.type) === it.tier).length;
-      const text = `Parkings ${it.from === 1 ? "de base" : it.from + " niveaux"} pleins : ${Math.min(this.fullCount(it.from), 99)} / ${PARK_PER_TIER}`;
-      if (it.type) return { state: "ok", text: "Disponible (déblocage par paliers à l'étape 2)", frac: 1 };
-      return { state: "soon", text: `${text} · constructible à l'étape 2`, frac: Math.min(1, (this.fullCount(it.from) % PARK_PER_TIER || (done > built ? PARK_PER_TIER : 0)) / PARK_PER_TIER) };
+      const a = this.tierInfo(it, ctx), n = this.fullCount(it.from), name = it.from === 1 ? "de base" : `${it.from} niveaux`;
+      if (ctx.free) return { state: "ok", text: "Bac à sable : tout est débloqué", frac: 1 };
+      if (a.avail > 0) return { state: "ok", text: `${a.avail} disponible${a.avail > 1 ? "s" : ""} (${a.built} déjà posé${a.built > 1 ? "s" : ""})`, frac: 1 };
+      return { state: "lock", text: `Parkings ${name} pleins : ${n % PARK_PER_TIER} / ${PARK_PER_TIER} pour le prochain · ${a.built} déjà posé${a.built > 1 ? "s" : ""}`, frac: (n % PARK_PER_TIER) / PARK_PER_TIER };
     }
     const u = UNLOCK[it.id];
     if (u?.peak) { const ok = pk >= u.peak, txt = `Affluence : record ${pk} / ${u.peak} skieurs en même temps`; return { state: ok ? (it.step ? "soonok" : "ok") : "lock", text: ok && it.step ? `Débloqué · constructible à l'étape ${it.step}` : txt, frac: Math.min(1, pk / u.peak) }; }
