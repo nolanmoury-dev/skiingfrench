@@ -396,7 +396,7 @@ const EQ = {
   canon_a_neige: { label: "Canon à neige", cost: 2500 }, lampadaire_piste_ski: { label: "Lampadaire de piste", cost: 700 },
   entrepot: { label: "🚚 Entrepôt à camions", cost: 30000 }, garage: { label: "🚜 Garage de dameuses", cost: 45000 }, poste: { label: "🚑 Poste de secours", cost: 20000 },
   arret_bus: { label: "🚏 Arrêt de bus (25 skieurs/bus)", cost: 6000, snap: "stop" }, gare_routiere: { label: "🚌 Gare routière (80/bus)", cost: 35000, snap: "stop" }, parking: { label: "🅿️ Parking (60 places)", cost: 25000, snap: "stop" },
-  parking3: { label: "🏢 Parking 3 étages (180 places)", cost: 60000, snap: "stop" }, parking4: { label: "🏢 Parking 4 étages (240 places)", cost: 80000, snap: "stop" }, parking5: { label: "🏢 Parking 5 étages (300 places)", cost: 100000, snap: "stop" },
+  parking2: { label: "🏢 Parking double (120 places)", cost: 40000, snap: "stop" }, parking3: { label: "🏢 Parking 3 étages (180 places)", cost: 60000, snap: "stop" }, parking4: { label: "🏢 Parking 4 étages (240 places)", cost: 80000, snap: "stop" }, parking5: { label: "🏢 Parking 5 étages (300 places)", cost: 100000, snap: "stop" },
   restaurant: { label: "🍽️ Restaurant d'altitude (80 couverts)", cost: 40000 }, passage_pieton: { label: "🚸 Passage piéton", cost: 1500, snap: "cw" }, plan_pistes: { label: "🗺️ Plan des pistes (panneau)", cost: 400 },
   route_acces: { label: "🛣️ Route d'accès (18 €/m)", cost: 0 },
 };
@@ -463,6 +463,7 @@ function updateEquip() {
 function endEbuild() { if (ebuild) { scene.remove(ebuild.ghost); ebuild = null; } }
 function startEq(type) {
   if (type === "route_acces") return startRoad();
+  { const c = cons.canBuild(type); if (!c.ok) { toast(c.msg); return; } }
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
   const ghost = mk(type); ghost.visible = false; ghost.traverse((o) => { if (o.isMesh) o.castShadow = false; }); scene.add(ghost);
   ebuild = { type, ghost, yaw: 0 }; toast(`${EQ[type].label} : clic gauche pour poser (Maj + clic : plusieurs) · ${keyName(KB.rot)} : tourner.`);
@@ -485,7 +486,7 @@ function refreshEq() {
 }
 for (const [k, v] of Object.entries(EQ)) { const b = document.createElement("button"); b.className = "btn"; b.textContent = v.label; b.onclick = () => startEq(k); $("eq-build").append(b); }
 /* App « Construire » : aperçus 3D et déblocages (construire.js) */
-const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, money: bank.money }) });
+const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, free: sandbox }) });
 
 /* ---------- Commandes tactiles : joystick, regard au doigt, boutons d'action ---------- */
 const joy = { x: 0, y: 0 }, hold = { up: 0, dn: 0 };
@@ -776,6 +777,7 @@ canvas.addEventListener("pointerup", (e) => {
   if (ebuild) {
     const h = pick(e, [terrain])[0]; if (!h) return;
     const sn = snapEq(ebuild.type, h.point.x, h.point.z); if (!sn.ok) { toast(EQ[ebuild.type].snap === "cw" ? "Pose le passage piéton sur la route." : "Pose-le au bord d'une route."); return; }
+    { const c = cons.canBuild(ebuild.type); if (!c.ok) { toast(c.msg); endEbuild(); return; } }
     if (!spend("Constructions", EQ[ebuild.type].cost, EQ[ebuild.type].label)) return;
     addEq(ebuild.type, sn.x, sn.z, sn.yaw ?? ebuild.yaw, true, true); if (!e.shiftKey) endEbuild(); return;
   }
@@ -1226,7 +1228,7 @@ function clockUI() {
 function minuteTick(quiet) {
   if (!playing) return;
   gameMin++;
-  runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
+  runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs, free: sandbox }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
   if (gameMin >= 1440) { endOfDay(); gameMin = 0; gameDay++; sched.day = gameDay; if (skiers) skiers.revenue = 0; dayChanged(); }
   scheduleTick();
   if (!quiet) clockUI();
