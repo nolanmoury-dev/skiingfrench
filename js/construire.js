@@ -1,15 +1,12 @@
 import * as THREE from "three";
 import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
+import { BUILD_LEVEL } from "./niveaux.js";
 
 /* App « Construire » de la tablette : catalogue par catégories, aperçu 3D de chaque construction, déblocages.
    Étapes 1-2 : aperçus, progression, parkings par paliers (2 pleins d'un niveau = 1 du niveau au-dessus). Les bâtiments déjà dans le jeu se posent d'ici ;
    les nouveautés (restos/hôtels : étape 3, snowpark : étape 5, luge : étape 6) s'affichent avec leur aperçu et leur déblocage. */
 
-/* ---- Réglages de déblocage (à ajuster ici) ---- */
-export const UNLOCK = {
-  resto_moyen: { peak: 150 }, resto_grand: { peak: 350 },                        // skieurs en même temps, record atteint
-  hotel_petit: { peak: 200 }, hotel_moyen: { peak: 450 }, hotel_grand: { peak: 800 },
-};
+/* les niveaux requis par bâtiment se règlent dans niveaux.js */
 export const PARK_PER_TIER = 2;                                                   // 2 parkings pleins d'un niveau = 1 parking du niveau au-dessus
 
 /* ---- Catalogue ----
@@ -140,19 +137,13 @@ export class Construire {
         if (nx && n % PARK_PER_TIER === 0) this.api.toast(`🅿️ Mise à jour des parkings : ${nx.label} débloqué ! (Construire → Parkings)`);
         else if (nx) this.api.toast(`🅿️ Un parking est plein (${n % PARK_PER_TIER} / ${PARK_PER_TIER}) : encore ${PARK_PER_TIER - (n % PARK_PER_TIER)} pour débloquer ${nx.label}.`); }
     }
-    for (const it of ALL) {
-      if (s.seen[it.id]) continue;
-      const u = this.status(it, ctx); if (u.state !== "ok" && u.state !== "soonok") continue;
-      if (!UNLOCK[it.id] && (it.type || it.tier)) { s.seen[it.id] = 1; continue; }              // déjà dans le jeu : pas de message
-      s.seen[it.id] = 1; changed = true; this.api.toast(`🔓 Nouveau à construire : ${it.label}${it.step ? ` (pose à l'étape ${it.step})` : " (Construire → " + it.cat + ")"}`);
-    }
     if (changed && this.isOpen()) this.render();
   }
   tierInfo(it, ctx) { const built = (ctx.eqs || []).filter((e) => e.type.startsWith("parking") && levelOf(e.type) === it.tier).length, total = Math.floor(this.fullCount(it.from) / PARK_PER_TIER); return { built, total, avail: total - built }; }
   /* peut-on poser ce type maintenant ? (garde-fou appelé par le jeu) */
   canBuild(type) {
     const it = ALL.find((x) => x.type === type), ctx = this.api.ctx(); if (!it || ctx.free) return { ok: true };
-    if (UNLOCK[it.id]) { const pk = Math.max(this.state.peak, ctx.peak || 0); return pk >= UNLOCK[it.id].peak ? { ok: true } : { ok: false, msg: `🔒 ${it.label} : atteins ${UNLOCK[it.id].peak} skieurs en même temps pour le débloquer (record : ${pk}).` }; }
+    const need = BUILD_LEVEL[it.id]?.[0]; if (need) return ctx.level >= need ? { ok: true } : { ok: false, msg: `🔒 ${it.label} : débloqué au niveau ${need}.` };
     if (!it.tier) return { ok: true };
     const a = this.tierInfo(it, ctx); if (a.avail > 0) return { ok: true };
     const n = this.fullCount(it.from) % PARK_PER_TIER, prev = it.from === 1 ? "de base" : `${it.from} niveaux`;
@@ -160,15 +151,14 @@ export class Construire {
   }
   /* état d'un élément : ok (constructible) · soonok (débloqué, pas encore constructible) · lock (verrouillé) · soon (à venir) */
   status(it, ctx = this.api.ctx()) {
-    const s = this.state, pk = Math.max(s.peak, ctx.peak || 0);
     if (it.tier) {                                                                   // parkings par paliers : 2 pleins du niveau d'avant → 1 au-dessus
       const a = this.tierInfo(it, ctx), n = this.fullCount(it.from), name = it.from === 1 ? "de base" : `${it.from} niveaux`;
       if (ctx.free) return { state: "ok", text: "Bac à sable : tout est débloqué", frac: 1 };
       if (a.avail > 0) return { state: "ok", text: `${a.avail} disponible${a.avail > 1 ? "s" : ""} (${a.built} déjà posé${a.built > 1 ? "s" : ""})`, frac: 1 };
       return { state: "lock", text: `Parkings ${name} pleins : ${n % PARK_PER_TIER} / ${PARK_PER_TIER} pour le prochain · ${a.built} déjà posé${a.built > 1 ? "s" : ""}`, frac: (n % PARK_PER_TIER) / PARK_PER_TIER };
     }
-    const u = UNLOCK[it.id];
-    if (u?.peak) { const ok = ctx.free || pk >= u.peak, txt = `Affluence : record ${pk} / ${u.peak} skieurs en même temps`; return { state: ok ? (it.step ? "soonok" : "ok") : "lock", text: ok ? (it.step ? `Débloqué · constructible à l'étape ${it.step}` : "Disponible") : txt, frac: ctx.free ? 1 : Math.min(1, pk / u.peak) }; }
+    const need = BUILD_LEVEL[it.id]?.[0];
+    if (need && !ctx.free && ctx.level < need) return { state: "lock", level: need, text: `Niveau ${need} requis (tu es au niveau ${ctx.level})`, frac: 0 };
     if (it.step) return { state: "soon", text: `Arrive à l'étape ${it.step}`, frac: 0 };
     return { state: "ok", text: "Disponible", frac: 1 };
   }
@@ -243,7 +233,7 @@ export class Construire {
     if (special) { this.stopLive(); this.detail.classList.add("hidden"); return; }
     for (const it of ALL.filter((x) => x.cat === this.cat)) {
       const u = this.status(it, ctx), b = document.createElement("button"); b.className = "cn-card" + (this.sel?.id === it.id ? " sel" : ""); b.dataset.id = it.id; if (it.type) b.dataset.type = it.type;
-      const badge = { ok: ["ok", "Disponible"], soonok: ["ok", "Débloqué"], lock: ["lock", "🔒 Verrouillé"], soon: ["soon", it.step ? "Bientôt" : "—"] }[u.state];
+      const badge = { ok: ["ok", "Disponible"], soonok: ["ok", "Débloqué"], lock: ["lock", u.level ? `🔒 Niveau ${u.level}` : "🔒 Verrouillé"], soon: ["soon", it.step ? "Bientôt" : "—"] }[u.state];
       b.innerHTML = `<div class="cn-ph"></div><div class="cn-t"><b>${it.label}</b>${it.sub ? `<small>${it.sub}</small>` : ""}<span class="cn-badge ${badge[0]}">${badge[1]}</span></div>`;
       b.onclick = () => { this.sel = it; this.render(); }; this.grid.append(b);
       if (this.thumbs[it.id] !== undefined) this.setThumb(b, it);
@@ -270,7 +260,7 @@ export class Construire {
     const u = this.status(it, ctx), sz = it.model ? MODEL_SIZE[it.model] : null, cost = it.type ? this.api.EQ[it.type]?.cost : null;
     this.detail.innerHTML = `<h3>${it.label}</h3><p>${it.sub || ""}${sz ? ` · ${sz.w} × ${sz.d} m, ${sz.h} m de haut` : ""}${cost ? ` · ${cost.toLocaleString("fr-FR")} €` : ""}</p><p>${u.text}</p>${u.frac > 0 && u.frac < 1 ? `<div class="cn-bar"><i style="width:${Math.round(u.frac * 100)}%"></i></div>` : ""}`;
     if (it.type && u.state === "ok") { const g = document.createElement("button"); g.className = "btn cn-go"; g.textContent = "🏗️ Construire"; g.onclick = () => this.api.start(it.type); this.detail.append(g); }
-    else if (u.state === "lock") { const p = document.createElement("p"); p.textContent = "Continue à accueillir des skieurs pour le débloquer."; this.detail.append(p); }
+    else if (u.state === "lock") { const p = document.createElement("p"); p.textContent = u.level ? "Gagne de l'XP : accueille des skieurs, construis et réussis des objectifs." : "Continue à accueillir des skieurs pour le débloquer."; this.detail.append(p); }
     this.live(it); this.detail.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }
 }
