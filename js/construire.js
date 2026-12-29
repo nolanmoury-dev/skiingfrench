@@ -89,6 +89,11 @@ const CSS = `
 .cn-detail h3{margin:8px 0 2px}.cn-detail p{margin:4px 0;font-size:13px;opacity:.9}
 .cn-detail .cn-go{margin-top:8px}
 .cn-pane{margin-top:6px}
+.cn-card .cn-ph{display:grid;place-items:center}
+.cn-ph::after{content:"";width:26px;height:26px;border-radius:50%;border:3px solid rgba(31,107,209,.25);border-top-color:#1f6bd1;animation:cn-spin .8s linear infinite}
+.cn-ph.cn-none::after{content:"🏗️";border:0;width:auto;height:auto;animation:none;font-size:28px}
+@keyframes cn-spin{to{transform:rotate(360deg)}}
+.cn-err{margin:8px 0;padding:10px;border-radius:8px;background:#fdecec;color:#a11;font-size:13px}
 .cn-bar{height:7px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden;margin-top:4px}.cn-bar i{display:block;height:100%;background:#1f6bd1}
 `;
 
@@ -106,6 +111,10 @@ export class Construire {
     this.mine = v.querySelector(".cn-mine"); this.courses = v.querySelector(".cn-courses");
     if (eqList) this.mine.prepend(eqList);                                           // liste des équipements posés
     if (eqBuild) { eqBuild.replaceChildren(); this.courses.append(eqBuild); }        // le bloc « Courses » (biathlon) s'accroche ici
+    // l'app se dessine toute seule dès qu'elle devient visible, quelle que soit la façon de l'ouvrir
+    let was = false;
+    const watch = new MutationObserver(() => { const now = this.isOpen(); if (now && !was) this.render(); was = now; });
+    for (const el of [v, document.getElementById("tablet")]) if (el) watch.observe(el, { attributes: true, attributeFilter: ["class"] });
   }
   /* guide du tutoriel : renvoie l'élément à montrer pour poser `type` (onglet → carte → bouton Construire) */
   cardFor(type) {
@@ -216,6 +225,13 @@ export class Construire {
   /* ---------- Interface ---------- */
   open() { this.render(); }
   render() {
+    this.view.querySelector(".cn-err")?.remove();
+    try { this.draw(); } catch (err) {                                              // l'erreur s'affiche au lieu d'un écran blanc
+      console.error(err);
+      const p = document.createElement("p"); p.className = "cn-err"; p.textContent = "Erreur Construire : " + (err?.message || err); this.tabs.after(p);
+    }
+  }
+  draw() {
     this.tabs.replaceChildren(); const ctx = this.api.ctx(), special = this.cat === "__mine" || this.cat === "__courses";
     const tab = (cat, txt) => { const b = document.createElement("button"); b.textContent = txt; b.dataset.cat = cat; b.className = cat === this.cat ? "on" : ""; b.onclick = () => { this.cat = cat; this.sel = null; this.render(); }; this.tabs.append(b); };
     for (const c of CATALOG) tab(c.cat, `${c.icon} ${c.cat}`);
@@ -230,9 +246,24 @@ export class Construire {
       const badge = { ok: ["ok", "Disponible"], soonok: ["ok", "Débloqué"], lock: ["lock", "🔒 Verrouillé"], soon: ["soon", it.step ? "Bientôt" : "—"] }[u.state];
       b.innerHTML = `<div class="cn-ph"></div><div class="cn-t"><b>${it.label}</b>${it.sub ? `<small>${it.sub}</small>` : ""}<span class="cn-badge ${badge[0]}">${badge[1]}</span></div>`;
       b.onclick = () => { this.sel = it; this.render(); }; this.grid.append(b);
-      queueMicrotask(() => { const url = this.thumb(it); if (url) { const im = new Image(); im.src = url; im.alt = it.label; b.querySelector(".cn-ph").replaceWith(im); } });
+      if (this.thumbs[it.id] !== undefined) this.setThumb(b, it);
     }
+    this.loadThumbs();
     this.renderDetail(ctx);
+  }
+  setThumb(card, it) {
+    const ph = card.querySelector(".cn-ph"), url = this.thumbs[it.id]; if (!ph) return;
+    if (!url) { ph.classList.add("cn-none"); return; }
+    const im = new Image(); im.src = url; im.alt = it.label; ph.replaceWith(im);
+  }
+  loadThumbs() {                                                                    // une image à la fois : la tablette reste fluide
+    clearTimeout(this.thumbTimer);
+    const next = () => {
+      const card = [...this.grid.children].find((c) => c.querySelector(".cn-ph:not(.cn-none)")); if (!card) return;
+      const it = ALL.find((x) => x.id === card.dataset.id); this.thumb(it); this.setThumb(card, it);
+      this.thumbTimer = setTimeout(next, 30);
+    };
+    this.thumbTimer = setTimeout(next, 60);
   }
   renderDetail(ctx) {
     const it = this.sel; this.stopLive(); this.detail.classList.toggle("hidden", !it); if (!it) { this.detail.replaceChildren(); return; }
