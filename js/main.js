@@ -13,6 +13,7 @@ import { Tuto } from "./tuto.js";
 import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { AVAL_EQ, makeAvalProp, Avalanche } from "./avalanche.js";
 import { Construire } from "./construire.js";
+import { Niveaux, liftLevel, PISTE_LEVEL, BIATHLON_LEVEL, BUILD_LEVEL } from "./niveaux.js";
 import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
@@ -492,8 +493,28 @@ function refreshEq() {
     box.append(r);
   }
 }
+/* ---------- Niveaux (niveaux.js) ---------- */
+const niv = new Niveaux({ bank: () => bank, free: () => sandbox, up: (lv, news) => { toast(`⭐ Niveau ${lv} !${news ? " Débloqué : " + news + "." : ""}`); audio.sfx("cash"); niveauxUI(); if (cons.isOpen()) cons.render(); } });
+let nivChip = null, nivBox = null;
+function niveauxUI() {
+  const P = niv.progress();
+  if (!nivChip) {
+    const m = $("chip-money"); nivChip = document.createElement("button"); nivChip.className = m.className; nivChip.id = "chip-level"; nivChip.style.cursor = "pointer";
+    nivChip.onclick = () => { if ($("tablet").classList.contains("hidden")) toggle($("tablet")); showView("objectifs"); }; m.after(nivChip);
+  }
+  const chip = sandbox ? "⭐ Tout débloqué" : `⭐ Niv. ${P.lv}`; if (nivChip.textContent !== chip) nivChip.textContent = chip;
+  const view = document.querySelector('.t-view[data-view="objectifs"]');
+  if (view && !nivBox) { nivBox = document.createElement("div"); nivBox.style.cssText = "margin:0 0 12px"; const h = view.querySelector(".t-apphead"); h ? h.after(nivBox) : view.prepend(nivBox); }
+  if (nivBox) nivBox.innerHTML = `<div class="frow"><span><b>⭐ Niveau ${P.lv}</b></span><b>${P.text}</b></div><div style="height:8px;border-radius:4px;background:rgba(120,140,170,.3);overflow:hidden"><i style="display:block;height:100%;width:${Math.round(P.frac * 100)}%;background:#1f6bd1"></i></div>`;
+  const lock = (b, label, need) => { if (!b) return; const ok = niv.can(need), t = ok ? label : `🔒 ${label} · niv. ${need}`; if (b.textContent !== t) b.textContent = t; b.style.opacity = ok ? "" : ".5"; };
+  Object.values(TYPES).forEach((T, i) => lock($("build-types").children[i], T.label, liftLevel(T)));
+  LEVELS.forEach((L, i) => lock($("piste-build").children[i], "Piste " + L.name, PISTE_LEVEL[i]));
+}
+const locked = (need, what) => { if (niv.can(need)) return false; toast(`🔒 ${what} : débloqué au niveau ${need}.`); return true; };
+const nextColor = (lv) => { let n = lv; do n = (n + 1) % 4; while (n !== lv && !niv.can(PISTE_LEVEL[n])); return n; };
+
 /* App « Construire » : aperçus 3D et déblocages (construire.js) */
-const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, free: sandbox }) });
+const cons = new Construire({ EQ, mk, start: (t) => startEq(t), toast: (m) => toast(m), ctx: () => ({ season, stops: traffic?.stops || [], peak: skiers?.count || 0, eqs, free: sandbox, level: niv.level }) });
 
 /* ---------- Commandes tactiles : joystick, regard au doigt, boutons d'action ---------- */
 const joy = { x: 0, y: 0 }, hold = { up: 0, dn: 0 };
@@ -568,6 +589,7 @@ function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.d
 let nextPiste = 1;
 function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
 function startPiste(lv) {
+  if (locked(PISTE_LEVEL[lv], "Piste " + LEVELS[lv].name)) return;
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: LEVELS[lv].c === 0x1b1f27 ? 0x000000 : LEVELS[lv].c }));
   line.frustumCulled = false; line.visible = false; scene.add(line);
@@ -639,7 +661,7 @@ function refreshPistes() {
     p.cnt = b.querySelector(".pc");
     b.onclick = () => { closeAll(); if (mode === "orbit") { const m = p.path[p.path.length >> 1]; controls.target.set(m.x, m.y, m.z); camera.position.set(m.x + 90, m.y + 80, m.z + 90); } };
     const c = document.createElement("button"); c.className = "btn mini"; c.textContent = "Niveau"; c.title = "Changer la couleur";
-    c.onclick = () => { p.setLevel((p.lv + 1) % 4); refreshPistes(); };
+    c.onclick = () => { p.setLevel(nextColor(p.lv)); refreshPistes(); };
     const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => { refund(pisteCost(p.lv, p.len), p.name); removePiste(p); };
     const gm = document.createElement("button"); gm.className = "btn mini"; gm.textContent = "Damer"; gm.title = "Envoyer une dameuse";
     gm.onclick = () => { const er = fleet?.groom(p); toast(er || `Une dameuse part damer ${p.name}.`); setTimeout(refreshPistes, 50); };
@@ -662,7 +684,7 @@ function toast(msg) {
 }
 /* ---------- Économie ---------- */
 const audio = new GameAudio(); lifthooks.clack = (x, y, z, v) => audio.clack(x, y, z, v);
-const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45 };
+const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, xp: 0, lv: 1 };
 const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
 const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
@@ -674,7 +696,7 @@ function earn(cat, v) { bank.money += v; bank.today[cat] = (bank.today[cat] || 0
 function spend(cat, cost, what) {
   if (settings.cheat || (sandbox && sbo.free)) return true;
   if (bank.money < cost) { audio.sfx("error"); toast(`Pas assez d'argent : ${fmt(cost)} nécessaires, solde ${fmt(bank.money)}.`); return false; }
-  earn(cat, -cost); bank.assets += cost; bank.log.unshift(`−${fmt(cost)} · ${what}`); bank.log.length = Math.min(bank.log.length, 14); audio?.sfx("cash"); floatMoney("−" + fmt(cost), "neg"); return true;
+  earn(cat, -cost); bank.assets += cost; if (cat === "Constructions") niv.add(cost / 1000); bank.log.unshift(`−${fmt(cost)} · ${what}`); bank.log.length = Math.min(bank.log.length, 14); audio?.sfx("cash"); floatMoney("−" + fmt(cost), "neg"); return true;
 }
 /* montants qui s'envolent : rouge quand on dépense, vert quand on revend (50 % du prix) */
 let lastClick = { x: 0, y: 0, t: -9999 };
@@ -688,7 +710,7 @@ function floatMoney(txt, cls) {
 }
 function refund(cost, what) {
   if (settings.cheat || (sandbox && sbo.free) || !cost) return; const v = Math.round((cost * 0.5) / 10) * 10;
-  earn("Remboursements", v); bank.assets = Math.max(0, bank.assets - cost); bank.log.unshift(`+${fmt(v)} · ${what} (revente)`); bank.log.length = Math.min(bank.log.length, 14);
+  earn("Remboursements", v); niv.add(-cost / 1000); bank.assets = Math.max(0, bank.assets - cost); bank.log.unshift(`+${fmt(v)} · ${what} (revente)`); bank.log.length = Math.min(bank.log.length, 14);
   audio?.sfx("cash"); floatMoney("+" + fmt(v), "pos");
 }
 function runningCosts() {
@@ -758,6 +780,7 @@ function focusLift(l) {
 }
 function endBuild() { if (build) { scene.remove(build.line); build.line.geometry.dispose(); build = null; } }
 function startBuild(key) {
+  if (locked(liftLevel(TYPES[key]), TYPES[key].label)) return;
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endEbuild(); select(null);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x2f6fb8 }));
   line.visible = false; line.frustumCulled = false; scene.add(line);
@@ -888,7 +911,7 @@ function refreshObj() {
   if (isP) {
     st.textContent = `${Math.round(o.len)} m · pente ${Math.round(o.avg * 100)} % · ${skiers ? skiers.inPiste(o) : 0} skieur(s) · ${o.closed ? "⛔ fermée" : "✅ ouverte"}`;
     mkb(o.closed ? "Ouvrir" : "Fermer", () => { o.closed = !o.closed; refreshPistes(); refreshObj(); });
-    mkb("Niveau", () => { o.setLevel((o.lv + 1) % 4); refreshPistes(); refreshObj(); });
+    mkb("Niveau", () => { o.setLevel(nextColor(o.lv)); refreshPistes(); refreshObj(); });
     { const ai = aval.info(o); st.textContent += ` · ❄ risque d'avalanche ${ai.pct} %${ai.prot ? " · 🛡️ protégée" : ""}${ai.gaz ? " · 💥 déclencheur" : ""}`; }
     mkb("Damer", () => { const er = fleet?.groom(o); toast(er || `Une dameuse part damer ${o.name}.`); setTimeout(refreshObj, 50); });
     mkb("Supprimer", () => { refund(pisteCost(o.lv, o.len), o.name); closeObj(); removePiste(o); });
@@ -1006,7 +1029,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1151,13 +1174,18 @@ function startGame(data, kind) {
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
   buildWorld(worldSeed); clearLifts(); (courses || []).slice().forEach((c) => removeCourse(c, false)); clearPistes(); clearEq(); skiers?.clear(); aval?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
-  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [] }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
+  Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [], xp: 0, lv: 1 }, data?.bank || {}); if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); if (j.sn !== undefined) np.snow = j.sn; }
   cons.load(data?.cn);
   for (const [t, x, z, y, on, pp, cl, nmq, au] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (au) ne.auto = true; if (cl) setEqClosed(ne, true); } }
+  if (data && data.bank?.xp === undefined) {                   // partie d'avant les niveaux : niveau selon ce qui existe déjà
+    niv.add((bank.assets || 0) / 1000);
+    niv.atLeast(Math.max(1, ...lifts.map((l) => liftLevel(l.T)), ...pistes.map((p) => PISTE_LEVEL[p.lv]), ...eqs.map((e) => BUILD_LEVEL[e.type]?.[0] || 1), data.courses?.length ? BIATHLON_LEVEL : 1));
+  }
+  niveauxUI();
   refreshPistes(); refreshUI();
   for (const j of data?.courses || []) if (j.pts) { const pl = planTrack(j.pts, !!j.loop); if (pl) addCourse(pl, j.pts, !!j.loop, j.g, j.left || 0); }
   if (race) { race.reset(); race.cfg = { ...defCfg(), ...(data?.race || {}) }; race.refreshUI(); }
@@ -1239,7 +1267,7 @@ function clockUI() {
 function minuteTick(quiet) {
   if (!playing) return;
   gameMin++;
-  dayPeak = Math.max(dayPeak, skiers?.count || 0); runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs, free: sandbox }); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
+  dayPeak = Math.max(dayPeak, skiers?.count || 0); runningCosts(); restoTick(1); cons.tick({ season, stops: traffic.stops, peak: skiers?.count || 0, eqs, free: sandbox, level: niv.level }); niv.add(((skiers?.count || 0) / 600) * (rating.v / 3)); race?.minuteTick(gameMin, { open: openNow(), storm: wx.storm, pistes });
   if (gameMin >= 1440) { endOfDay(); gameMin = 0; gameDay++; sched.day = gameDay; if (skiers) skiers.revenue = 0; dayChanged(); }
   scheduleTick();
   if (!quiet) clockUI();
@@ -1365,7 +1393,8 @@ const stars = (v) => "★".repeat(Math.round(v)) + "☆".repeat(5 - Math.round(v
 bank.goals = [];
 function goalsTick() {
   rate();
-  for (let i = 0; i < GOALS.length; i++) if (!bank.goals.includes(i) && GOALS[i][1]()) { bank.goals.push(i); earn("Objectifs", GOALS[i][2]); toast(`🎯 Objectif atteint : +${fmt(GOALS[i][2])}`); audio.sfx("cash"); }
+  niveauxUI();
+  for (let i = 0; i < GOALS.length; i++) if (!bank.goals.includes(i) && GOALS[i][1]()) { bank.goals.push(i); earn("Objectifs", GOALS[i][2]); niv.add(GOALS[i][2] / 500); toast(`🎯 Objectif atteint : +${fmt(GOALS[i][2])}`); audio.sfx("cash"); }
   if ($("tablet").classList.contains("hidden") || !$("go-list")) return;
   $("go-rate").innerHTML = `<b style="font-size:26px;color:#f0a020">${stars(rating.v)}</b> <span>${rating.v.toFixed(1)} / 5</span>`;
   $("go-why").innerHTML = rating.why.map((t) => `<div class="frow"><span>${t}</span></div>`).join("");
@@ -1866,6 +1895,7 @@ function refreshCourses() {
   }
 }
 function startBiathlon() {
+  if (locked(BIATHLON_LEVEL, "Biathlon")) return;
   closeAll(); if (mode === "fps") exitFps(); endBuild(); endPbuild(); endEbuild(); select(null); setBull(false);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x2f6fd0 }));
   line.frustumCulled = false; line.visible = false; scene.add(line);
