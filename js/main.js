@@ -88,7 +88,7 @@ const newSeed = () => Math.floor(Math.random() * 1e6);
 /* ---------- Scène ---------- */
 const canvas = $("scene");
 const TOUCH = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !TOUCH });
 renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
 if (TOUCH) document.body.classList.add("is-touch");
 renderer.shadowMap.enabled = true;
@@ -116,7 +116,7 @@ const gfx = new Graphics(renderer, scene, camera, sun), sunOff = new THREE.Vecto
 
 /* ---------- Monde (régénérable) ---------- */
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-const treeGeo = treeGeometry();
+const treeGeo = treeGeometry(TOUCH);
 const treeMat = new THREE.MeshStandardMaterial({ color: 0x1f4a47, roughness: 0.9 });
 snowMaterial(terrainMat); treeMaterial(treeMat);
 let terrain = null, trees = null, treePts = [], mapBase = null, treeM0 = null;
@@ -133,7 +133,7 @@ function nightAmt(min) {                                   // 0 = plein jour, 1 
 function applyLight() {
   const t = seasonT, n = nightT;
   sky.copy(SEA.skyW).lerp(SEA.skyS, t).lerp(NI.sky, n * 0.95).lerp(WX_GREY, wx.dark * 0.75 * (1 - n)); scene.fog.color.copy(sky);
-  hemi.color.copy(SEA.hsW).lerp(SEA.hsS, t).lerp(NI.hs, n); hemi.groundColor.copy(SEA.hgW).lerp(SEA.hgS, t).lerp(NI.hg, n); hemi.intensity = 0.55 * (1 - 0.6 * n) * (1 - 0.25 * wx.dark);
+  hemi.color.copy(SEA.hsW).lerp(SEA.hsS, t).lerp(NI.hs, n); hemi.groundColor.copy(SEA.hgW).lerp(SEA.hgS, t).lerp(NI.hg, n); hemi.intensity = (gfx.low ? 1.25 : 0.55) * (1 - 0.6 * n) * (1 - 0.25 * wx.dark);
   sun.color.copy(SEA.sunW).lerp(SEA.sunS, t).lerp(NI.sun, n); sun.intensity = (2.7 + 0.2 * t) * (1 - 0.88 * n) * (1 - 0.7 * wx.dark);
 }
 function blendSeason(t) {
@@ -1963,3 +1963,4 @@ function showGate() {
   card.append(inp, err, go); ov.append(card); document.body.append(ov); setTimeout(() => inp.focus(), 100);
 }
 startDemo(); startIntro(); if (!intro) showGate();
+
