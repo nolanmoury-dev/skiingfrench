@@ -1,3 +1,4 @@
+
 import { Fleet, makeBuilding, isBuilding, BUILDINGS } from "./fleet.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -14,8 +15,9 @@ import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { AVAL_EQ, makeAvalProp, Avalanche } from "./avalanche.js";
 import { Construire } from "./construire.js";
 import { Graphics, snowMaterial, treeGeometry, treeMaterial } from "./graphics.js";
-import { Niveaux, liftLevel, PISTE_LEVEL, BIATHLON_LEVEL, BUILD_LEVEL } from "./niveaux.js";
+import { Niveaux, LEVEL_XP, liftLevel, PISTE_LEVEL, BIATHLON_LEVEL, BUILD_LEVEL } from "./niveaux.js";
 import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
+import { Montagne } from "./montagne.js";
 import { SEED_2A, height2A, LIFTS_2A, PISTES_2A, STOPS_2A, EQ_2A } from "./alpes.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
 
@@ -53,7 +55,9 @@ function height(x, z) {                                   // relief + plates-for
   }
   return y;
 }
-function heightRaw(x, z) {
+let mont = null;
+function heightRaw(x, z) { return heightBase(x, z) + (mont ? mont.at(x, z) : 0); }
+function heightBase(x, z) {
   if (station) return height2A(x, station.s * (z - station.rz), noise);
   const X = x + offX, Z = z + offZ;
   let r = 0, s = 0, a = 1, f = 0.0055;
@@ -173,7 +177,7 @@ function buildRoad() {                                  // route d'ouest en est,
     const rz = road.pts.reduce((a, q) => (Math.abs(q.x) < Math.abs(a.x) ? q : a)).z;
     station = { rz, s: rz >= 0 ? -1 : 1 };
   }
-  const ys = smoothYs(road.pts, heightRaw, 40); road.pts.forEach((q, i) => (q.y = ys[i]));
+  const ys = smoothYs(road.pts, heightBase, 40); road.pts.forEach((q, i) => (q.y = ys[i]));
   const pts = road.pts.map((q) => ({ x: q.x, z: q.z, y: q.y }));
   for (let i = 0; i < pts.length - 1; i += 10) { const c = mkCorridor(pts.slice(i, i + 12), 7.5, 18); c.road = true; pads.push(c); }
 }
@@ -207,10 +211,12 @@ function buildWorld(seed) {
   for (let t = 0; t < 24000 && treePts.length < 2600; t++) {
     const x = (rnd() - 0.5) * (SIZE - 40), z = (rnd() - 0.5) * (SIZE - 40);
     if (Math.hypot(x, z) < 30 || road.near(x, z).d < 10) continue;
-    const y = height(x, z), slope = Math.abs(height(x + 2, z) - y) + Math.abs(height(x, z + 2) - y);
+    if (mont) mont.off = true;
+    let y = height(x, z); const slope = Math.abs(height(x + 2, z) - y) + Math.abs(height(x, z + 2) - y);
+    if (mont) mont.off = false;
     if (slope > 2 || y > 70 || y < -4) continue;
     const k = 0.7 + rnd() * 0.9;
-    m.compose(p.set(x, y, z), q, s.set(k, k, k));
+    m.compose(p.set(x, height(x, z), z), q, s.set(k, k, k));
     trees.setMatrixAt(treePts.length, m);
     treePts.push([x, z, k]);
   }
@@ -504,10 +510,14 @@ function refreshEq() {
   }
 }
 /* ---------- Niveaux (niveaux.js) ---------- */
-const niv = new Niveaux({ bank: () => bank, free: () => sandbox, up: (lv, news) => { toast(`⭐ Niveau ${lv} !${news ? " Débloqué : " + news + "." : ""}`); audio.sfx("cash"); niveauxUI(); if (cons.isOpen()) cons.render(); } });
+const niv = new Niveaux({ bank: () => bank, free: () => sandbox, up: (lv, news) => { toast(`⭐ Niveau ${lv} !${news ? " Débloqué : " + news + "." : ""}`); audio.sfx("cash"); niveauxUI(); applyCheat(settings.cheat); if (cons.isOpen()) cons.render(); } });
 let nivChip = null, nivBox = null;
+let montApp = null;
+const P_all = () => niv.level >= LEVEL_XP.length;
 function niveauxUI() {
   const P = niv.progress();
+  if (!montApp) { montApp = document.createElement("button"); montApp.className = "app"; montApp.innerHTML = "<i></i><span></span>"; montApp.onclick = () => (P_all() ? mont.start() : toast("🔒 ???")); $("app-bac").before(montApp); }
+  { const ok = P_all(); montApp.children[0].textContent = ok ? "⛰️" : "❔"; montApp.children[1].textContent = ok ? "Montagne" : "???"; montApp.style.opacity = ok ? "" : ".4"; montApp.style.filter = ok ? "" : "grayscale(1)"; }
   if (!nivChip) {
     const m = $("chip-money"); nivChip = document.createElement("button"); nivChip.className = m.className; nivChip.id = "chip-level"; nivChip.style.cursor = "pointer";
     nivChip.onclick = () => { if ($("tablet").classList.contains("hidden")) toggle($("tablet")); showView("objectifs"); }; m.after(nivChip);
@@ -1039,7 +1049,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, mt: mont.toJSON(), map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1183,6 +1193,7 @@ function startGame(data, kind) {
   worldSeed = data?.seed ?? (mapName === "2a" ? SEED_2A : newSeed());
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
+  mont.stop(); mont.load(data?.mt);
   buildWorld(worldSeed); clearLifts(); (courses || []).slice().forEach((c) => removeCourse(c, false)); clearPistes(); clearEq(); skiers?.clear(); aval?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [], xp: 0, lv: 1 }, data?.bank || {}); if (!data && mapName === "2a") bank.money = 5000000; else if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
@@ -1198,7 +1209,7 @@ function startGame(data, kind) {
   }
   if (!data && mapName === "2a") build2A();
   bulk = false; reshape({ x: 0, z: 0, hw: SIZE, hd: SIZE, blend: 0 });
-  niveauxUI();
+  niveauxUI(); applyCheat(!!settings.cheat);
   refreshPistes(); refreshUI();
   for (const j of data?.courses || []) if (j.pts) { const pl = planTrack(j.pts, !!j.loop); if (pl) addCourse(pl, j.pts, !!j.loop, j.g, j.left || 0); }
   if (race) { race.reset(); race.cfg = { ...defCfg(), ...(data?.race || {}) }; race.refreshUI(); }
@@ -1222,7 +1233,7 @@ function build2A() {
 }
 function backToMenu() {
   if (mode === "fps") exitFps();
-  closeAll(); endBuild(); select(null); playing = false; $("btn-cont").disabled = !loadSave(); renderSaves(); menuView("main");
+  mont.stop(); closeAll(); endBuild(); select(null); playing = false; $("btn-cont").disabled = !loadSave(); renderSaves(); menuView("main");
   hud.classList.add("hidden"); menu.classList.remove("hidden"); controls.autoRotate = true;
 }
 const toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
@@ -1510,7 +1521,10 @@ for (const [n, c] of [["Bleu", "#2f6fb8"], ["Rouge", "#d8323b"], ["Vert", "#1fa6
   const b = document.createElement("button"); b.style.background = c; b.dataset.c = c; b.title = n; b.onclick = () => applyAccent(c); $("s-colors").append(b);
 }
 $("s-color").oninput = (e) => applyAccent(e.target.value);
+const cheatHint = document.createElement("p"); cheatHint.className = "empty"; $("s-cheat").closest("label").after(cheatHint);
+const allUnlocked = () => niv.level >= LEVEL_XP.length;
 function applyCheat(on) {
+  on = on && allUnlocked(); $("s-cheat").disabled = !allUnlocked(); cheatHint.textContent = allUnlocked() ? "" : "🔒 Débloque tout pour utiliser le mode triche.";
   settings.cheat = on; $("s-cheat").checked = on; $("cheats").classList.toggle("hidden", !on); $("t-cheat").classList.toggle("hidden", !on);
   if (!on && timeScale > 10) setTimeScale(1);
   saveSettings();
@@ -1551,6 +1565,55 @@ function resize() {
 }
 addEventListener("resize", resize);
 resize();
+/* ---------- App Montagne ---------- */
+const segDist = (x, z, a, b) => { const sx = b.x - a.x, sz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / (sx * sx + sz * sz || 1))); return Math.hypot(x - a.x - sx * t, z - a.z - sz * t); };
+function freeAmount(x, z) {                               // 0 sous les constructions, 1 en pleine montagne
+  let d = road.near(x, z).d - 20;
+  for (const p of pads) {
+    if (d <= 0) return 0;
+    if ((x - p.x) ** 2 + (z - p.z) ** 2 > (Math.sqrt(p.R2) + 30) ** 2) continue;
+    if (p.pts) { for (let i = 0; i < p.pts.length - 1; i++) d = Math.min(d, segDist(x, z, p.pts[i], p.pts[i + 1]) - p.hw - p.blend); }
+    else { const dx = x - p.x, dz = z - p.z, lx = Math.abs(dx * p.c - dz * p.s) - p.hw, lz = Math.abs(dx * p.s + dz * p.c) - p.hd; d = Math.min(d, Math.hypot(Math.max(lx, 0), Math.max(lz, 0)) - p.blend); }
+  }
+  for (const l of lifts) d = Math.min(d, segDist(x, z, l.A, l.B) - 16);
+  for (const e of eqs) { if (e.path) { for (let i = 0; i < e.path.length - 1; i++) d = Math.min(d, segDist(x, z, e.path[i], e.path[i + 1]) - 10); } else if (e.x !== undefined) d = Math.min(d, Math.hypot(x - e.x, z - e.z) - 16); }
+  return smooth(0, 18, d);
+}
+function rayGround(ev) {                                  // point du sol visé (plus rapide qu'un test sur tous les triangles)
+  ndc.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); rc.setFromCamera(ndc, camera);
+  const o = rc.ray.origin, v = rc.ray.direction; let a = 0;
+  for (let t = 4; t < 2200; t += 6) {
+    if (o.y + v.y * t <= height(o.x + v.x * t, o.z + v.z * t)) {
+      let lo = a, hi = t; for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; if (o.y + v.y * m <= height(o.x + v.x * m, o.z + v.z * m)) hi = m; else lo = m; }
+      const x = o.x + v.x * hi, z = o.z + v.z * hi; return Math.abs(x) < SIZE / 2 && Math.abs(z) < SIZE / 2 ? { x, z } : null;
+    }
+    a = t;
+  }
+  return null;
+}
+function reliefRefresh(b) {                               // b = zone modifiée (rapide) ; null = fin du geste (sapins, limites)
+  const g = terrain.geometry;
+  if (!b) { clearTrees(); g.computeBoundingSphere(); return; }
+  const pos = g.attributes.position, nrm = g.attributes.normal, col = g.attributes.color, W = SEG + 1, c = SIZE / SEG;
+  const cl = (v) => Math.max(0, Math.min(SEG, v)), i0 = cl(Math.floor((b.x0 + SIZE / 2) / c)), i1 = cl(Math.ceil((b.x1 + SIZE / 2) / c)), j0 = cl(Math.floor((b.z0 + SIZE / 2) / c)), j1 = cl(Math.ceil((b.z1 + SIZE / 2) / c));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * W + i; pos.setY(k, height(pos.getX(k), pos.getZ(k))); }
+  const n = new THREE.Vector3(), { w, s } = terrainCols;
+  for (let j = cl(j0 - 1); j <= cl(j1 + 1); j++) for (let i = cl(i0 - 1); i <= cl(i1 + 1); i++) {
+    const k = j * W + i;
+    n.set((pos.getY(j * W + cl(i - 1)) - pos.getY(j * W + cl(i + 1))) / (2 * c), 1, (pos.getY(cl(j - 1) * W + i) - pos.getY(cl(j + 1) * W + i)) / (2 * c)).normalize();
+    nrm.setXYZ(k, n.x, n.y, n.z); paint(k, pos, nrm, w, s);
+    for (let q = k * 3; q < k * 3 + 3; q++) col.array[q] = w[q] + (s[q] - w[q]) * seasonT;
+  }
+  pos.needsUpdate = nrm.needsUpdate = col.needsUpdate = true;
+  const arr = trees.instanceMatrix.array;
+  treePts.forEach(([x, z], i) => { if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && arr[i * 16]) arr[i * 16 + 13] = height(x, z); });
+  trees.instanceMatrix.needsUpdate = true;
+}
+mont = new Montagne({
+  SIZE, canvas, height, pick: rayGround, blocked: freeAmount, refresh: reliefRefresh, toast: (m) => toast(m),
+  start: () => { closeAll(); if (mode === "fps") exitFps(); setBull(false); endBuild(); endPbuild(); endEbuild(); select(null); },
+  done: () => { buildMap(); markPlan(); },
+});
 buildWorld(newSeed());
 
 skiers = new Skiers(scene, height, () => lifts.filter((l) => !l.building), () => pistes);
@@ -1623,7 +1686,7 @@ renderer.setAnimationLoop(() => {
     }
   }
   if (!$("map").classList.contains("hidden")) drawMap();
-  help(); updatePrompt();
+  help(); updatePrompt(); if (mont.active && (mode === "fps" || build || pbuild || ebuild)) mont.stop(); mont.tick(dt);
   gfx.update(dt, { skyColor: sky, sunColor: sun.color, night: nightT, storm: wx.dark, summer: seasonT > 0.5, focus: c0, dist: mode === "fps" ? 70 : camera.position.distanceTo(controls.target) });
   renderer.render(scene, camera);
 });
