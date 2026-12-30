@@ -10,6 +10,7 @@ export const TYPES = {
   tsd4:  { code: "TSD4",  label: "Télésiège débrayable 4 places",   kind: "chair", model: "ts4", detach: true,  speed: 5.0, gap: 4.8, spacing: 22, span: 48, pw: 1.05, min: 200, max: 1200 },
   tsd6:  { code: "TSD6",  label: "Télésiège débrayable 6 places",   kind: "chair", model: "ts6", detach: true,  speed: 5.5, gap: 5.8, spacing: 26, span: 40, pw: 1.2, min: 250, max: 1400, sw: 13.5 },
   tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   model: "cabin", detach: true, speed: 6.0, gap: 5.0, spacing: 30, span: 36, pw: 1.25, min: 250, max: 1300 },
+  s3:    { code: "3S",    label: "Télécabine 3S (32 places)", kind: "cabin", model: "cabin3s", detach: true, s3: true, speed: 8.0, gap: 8.0, spacing: 80, span: 170, pw: 2.2, min: 400, max: 1700, sw: 17 },
   tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              span: 44, pw: 1.4, min: 250, max: 1300 },
   funi:  { code: "FUNI",  label: "Funiculaire",           kind: "funi",    detach: false, speed: 7.0, gap: 4.4,              min: 120, max: 900 },
   tapis: { code: "TAPIS", label: "Tapis roulant",         kind: "belt",    detach: false, speed: 0.9, gap: 0,   spacing: 3,  min: 15, max: 120 },
@@ -120,6 +121,7 @@ export class Lift {
     this.screen = new THREE.MeshStandardMaterial({ color: 0x0b0e13, emissive: 0x2f6fb8, emissiveIntensity: 0.2, roughness: 0.3 });
     this.own.push(this.screen);
     this.flat = hang || k === "surface";           // véhicules suspendus : toujours à la verticale
+    const seg = T.s3 ? 24 : 8;                      // points de câble par travée (plus fin pour les longues portées du 3S)
     const at = (t) => [A.x + (B.x - A.x) * t, A.z + (B.z - A.z) * t];
     const line = [], tops = [];
 
@@ -131,7 +133,7 @@ export class Lift {
       if (k === "surface") for (let i = 8; i < n; i += 8) tops.push(line[i].clone());
     } else {                                        // pylônes, câbles avec flèche
       const span = T.span || 48, n = Math.max(1, Math.round(L0 / span)), ys = [];
-      for (let i = 0; i <= n; i++) { const [x, z] = at(i / n); ys.push(h(x, z) + (i === 0 || i === n ? 4.4 : 10)); }
+      for (let i = 0; i <= n; i++) { const [x, z] = at(i / n); ys.push(h(x, z) + (i === 0 || i === n ? (T.s3 ? 5.2 : 4.4) : T.s3 ? 26 : 10)); }
       for (let pass = 0; pass < 4; pass++) for (let i = 0; i < n; i++) for (let j = 1; j < 8; j++) {
         const t = (i + j / 8) / n, [x, z] = at(t), y = ys[i] + ((ys[i + 1] - ys[i]) * j) / 8, need = h(x, z) + Math.min(6, 2.8 + (Math.min(t, 1 - t) * L0) / 6) - y;
         if (need > 0) { ys[i] += need; ys[i + 1] += need; }   // garde au sol minimale
@@ -139,8 +141,8 @@ export class Lift {
       for (let i = 0; i <= n; i++) {
         const [x, z] = at(i / n);
         if (i > 0 && i < n) tops.push(new THREE.Vector3(x, ys[i], z));
-        if (i < n) for (let j = 0; j < 8; j++) {
-          const f = j / 8, [px, pz] = at((i + f) / n), sag = Math.sin(Math.PI * f) * (L0 / n) * 0.012;
+        if (i < n) for (let j = 0; j < seg; j++) {
+          const f = j / seg, [px, pz] = at((i + f) / n), sag = Math.sin(Math.PI * f) * (L0 / n) * 0.012;
           line.push(new THREE.Vector3(px, ys[i] + (ys[i + 1] - ys[i]) * f - sag, pz));
         }
       }
@@ -157,7 +159,7 @@ export class Lift {
     this.line = line; this.cum = [0];
     for (let i = 1; i < line.length; i++) this.cum.push(this.cum[i - 1] + line[i].distanceTo(line[i - 1]));
     this.L = this.cum[this.cum.length - 1];
-    this.pylS = hang ? tops.map((_, i) => this.cum[Math.min(this.cum.length - 1, (i + 1) * 8)]) : [];
+    this.pylS = hang ? tops.map((_, i) => this.cum[Math.min(this.cum.length - 1, (i + 1) * seg)]) : [];
 
     /* câbles, rails, tapis */
     const shifted = (s) => line.map((p) => p.clone().addScaledVector(this.perp, s));
@@ -170,6 +172,7 @@ export class Lift {
       const r = ribbon(shifted((s * T.gap) / 2), this.perp, 1.2, M.dark); this.own.push(r.geometry); this.group.add(r);
       for (const d of [-0.7, 0.7]) tube(shifted((s * T.gap) / 2 + d), 0.09, M.steel);
     } else for (const s of [-1, 1]) tube(shifted((s * T.gap) / 2), k === "tram" ? 0.08 : 0.045, M.cable, true);
+    if (T.s3) for (const s of [-1, 1]) for (const d of [-0.55, 0.55]) tube(shifted((s * T.gap) / 2 + d).map((p) => p.setY(p.y + 0.25)), 0.09, M.steel, true);   // porteurs
 
     /* rails de gare (débrayables) : la pince lâche le câble et roule sur le rail */
     if (T.detach) for (const [s0, s1] of [[0, 34], [this.L - 34, this.L]]) for (const side of [-1, 1]) {
@@ -186,7 +189,8 @@ export class Lift {
         const mast = cyl(0.12, H, M.steel, 0, H / 2);
         mast.userData.lift = this; this.pick.push(mast);
         g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.35, 0.5, M.steel, 0, H - 0.2));
-      } else this.pylon(g, H);
+      } else if (T.s3) this.pylon3s(g, H);
+      else this.pylon(g, H);
       g.rotation.order = "YXZ"; this.pyl.push(g);
       this.group.add(g);
     }
@@ -301,6 +305,31 @@ export class Lift {
     }
   }
 
+  /* ---- Pylône 3S : tour en treillis à 4 pieds ; tout reste entre les deux voies pour laisser passer les cabines ---- */
+  pylon3s(g, H) {
+    const r = this.r, S = 0xb7bec7, D = 0x474d57, parts = [], n = Math.max(2, Math.round(H / 5)); g.userData.H = H;
+    const wx = (y) => 3.4 - 2.1 * (y / H), wz = (y) => 3.0 - 1.9 * (y / H), Y = H - 0.6;
+    const corner = (y, sx, sz) => [sx * wx(y), y, sz * wz(y)];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { parts.push(gBox(1.3, 0.8, 1.3, sx * wx(0), 0.2, sz * wz(0), 0x9a9fa6), gBar(corner(0, sx, sz), corner(Y, sx, sz), 0.38, S)); }
+    for (let i = 0; i < n; i++) {
+      const a = (Y * i) / n, b = (Y * (i + 1)) / n;
+      for (const s of [-1, 1]) {
+        parts.push(gBar(corner(b, -1, s), corner(b, 1, s), 0.16, S), gBar(corner(b, s, -1), corner(b, s, 1), 0.16, S));
+        parts.push(gBar(corner(a, -1, s), corner(b, 1, s), 0.1, D), gBar(corner(a, 1, s), corner(b, -1, s), 0.1, D));
+        parts.push(gBar(corner(a, s, -1), corner(b, s, 1), 0.1, D), gBar(corner(a, s, 1), corner(b, s, -1), 0.1, D));
+      }
+    }
+    parts.push(gBox(2 * (r - 1.0), 0.6, 1.2, 0, H - 0.7, 0, S), gBox(3.6, 0.12, 3.2, 0, H - 0.2, 0, D));          // traverse et passerelle
+    for (const x of [-1.8, 1.8]) parts.push(gBox(0.08, 0.08, 3.2, x, H + 0.9, 0, S), gBox(0.08, 1.1, 0.08, x, H + 0.35, -1.55, S), gBox(0.08, 1.1, 0.08, x, H + 0.35, 1.55, S));
+    for (const s of [-1, 1]) {                            // sabots sous les porteurs, train de galets sous le tracteur
+      parts.push(gBox(0.2, 0.3, 7, s * r, H - 0.45, 0, D));
+      for (const z of [-2.2, 0, 2.2]) parts.push(gBar([s * (r - 1.0), H - 0.7, z * 0.2], [s * r, H - 0.45, z], 0.14, D));
+      for (const d of [-0.55, 0.55]) { parts.push(gBox(0.16, 0.14, 5.6, s * r + d, H + 0.09, 0, S)); for (const z of [-2.4, 0, 2.4]) parts.push(gBox(Math.abs(d), 0.12, 0.2, s * r + d / 2, H - 0.3, z, D), gBox(0.1, 0.4, 0.2, s * r + d, H - 0.1, z, D)); }
+    }
+    const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
+    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) { const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * r, H - 0.22, (i - 3.5) * 0.55); g.add(o); this.spin.push({ o, a: "x", k: -s / 0.22 }); }
+  }
+
   /* ---- Renommage : réécrit l'étiquette des gares et l'enseigne du hangar ---- */
   fitText(c, txt, maxW, px) { let f = px; do { c.font = `700 ${f}px sans-serif`; f -= 2; } while (c.measureText(txt).width > maxW && f > 12); }
   drawLabel() {
@@ -330,7 +359,7 @@ export class Lift {
 
   /* ---- Gare fournie : quai, toit sur poteaux, poulie, pneus d'entraînement (gare débrayable) ---- */
   stationModel(g, set, end, hl) {
-    const r = this.r, deb = set === "deb", R0 = deb ? 2.1 : 1.85, z0 = deb ? 4.2 : 1.5, sc = r / R0, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[this.T.model] || 1.2;
+    const r = this.r, deb = set === "deb", R0 = deb ? 2.1 : 1.85, z0 = deb ? 4.2 : 1.5, sc = r / R0, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1, cabin3s: 1.7 }[this.T.model] || 1.2;
     const n = new THREE.Group(); n.scale.set(sc, hl / 4.3, sc); n.position.z = -end * z0 * sc; n.rotation.y = end < 0 ? Math.PI : 0;
     const P = R0 + (half + 0.9) / sc, Z = deb ? 6.7 : 4.2, own = (o) => { o.userData.lift = this; this.pick.push(o); return o; };
     n.add(own(pmesh(set, deb ? "GareDebrayable_Quai" : "GareFixe_Quai", PM.concrete)));
@@ -349,9 +378,9 @@ export class Lift {
 
   /* ---- Hangar : télésièges débrayables et cabines se rangent petit à petit (rail de garage), puis ressortent ---- */
   buildHangar() {
-    const T = this.T, k = T.kind, N = this.veh.length, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[T.model] || 1.2;
+    const T = this.T, k = T.kind, N = this.veh.length, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1, cabin3s: 1.7 }[T.model] || 1.2;
     const R = 2.2, sf = 11, X0 = this.r, w = T.sw || 12;                    // rayon des virages, rail de raccordement, ligne de descente
-    const rowSp = half * 2 + 0.9, zsp = k === "cabin" ? 3.2 : 1.15;
+    const rowSp = half * 2 + 0.9, zsp = T.s3 ? 5.2 : k === "cabin" ? 3.2 : 1.15;
     const xr0 = Math.max(w / 2 + 2.4, X0 + 2 * R + 0.6), C = Math.floor(30 / zsp) + 1, rows = Math.ceil(N / C);
     const zFar = sf - R - 0.6 - (C - 1) * zsp;
     const p0 = this.line[0], p1 = this.at(new THREE.Vector3(), Math.min(30, this.L * 0.5), 0);
@@ -371,9 +400,9 @@ export class Lift {
     /* bâtiment : toit, parois vitrées, piliers, enseigne, rails de garage */
     const xMin = xr0 - rowSp / 2 - 0.8, xMax = xr0 + (rows - 1) * rowSp + rowSp / 2 + 0.8, zMin = zFar - 1.5, zMax = sf + 3.2;
     const wid = xMax - xMin, len = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
-    { const w0 = hg.localToWorld(new THREE.Vector3(cx, 0, cz)); this.pad = this.h.level?.(w0.x, w0.z, this.yaw, wid / 2 + 0.5, len / 2 + 0.5, p0.y - 4.62, 8); }   // plate-forme sous le hangar
+    { const w0 = hg.localToWorld(new THREE.Vector3(cx, 0, cz)); this.pad = this.h.level?.(w0.x, w0.z, this.yaw, wid / 2 + 0.5, len / 2 + 0.5, p0.y - (T.s3 ? 5.42 : 4.62), 8); }   // plate-forme sous le hangar
     hg.add(box(wid, 0.35, len, M.navy, cx, 1.55, cz), box(wid + 0.3, 0.1, len + 0.3, M.white, cx, 1.78, cz));
-    hg.add(box(0.12, 6.2, len, M.glass, xMax, -1.55, cz), box(wid, 6.2, 0.12, M.glass, cx, -1.55, zMin));
+    hg.add(box(0.12, T.s3 ? 7 : 6.2, len, M.glass, xMax, T.s3 ? -1.95 : -1.55, cz), box(wid, T.s3 ? 7 : 6.2, 0.12, M.glass, cx, T.s3 ? -1.95 : -1.55, zMin));
     const cv = document.createElement("canvas"); cv.width = 384; cv.height = 64;
     const c = cv.getContext("2d");
     c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
@@ -428,7 +457,7 @@ export class Lift {
     o.dy = o.g.position.y - _w.y;
   }
   mergeFree() {
-    const lp = this.loopLen, clr = this.T.kind === "cabin" ? 9 : 5.5;      // dégagement nécessaire de part et d'autre
+    const lp = this.loopLen, clr = this.T.s3 ? 13 : this.T.kind === "cabin" ? 9 : 5.5;      // dégagement nécessaire de part et d'autre
     for (const q of this.veh) { if (q.st && q.st !== "line") continue; const du = (q.u - this.uMerge + lp) % lp; if (du < clr || du > lp - clr) return false; }
     return true;
   }
@@ -623,7 +652,7 @@ export class Lift {
     let k = Math.min(1, d / 40);
     if (s === undefined && o.u !== undefined) s = o.u < this.L + Math.PI * this.r / 2 ? o.u : 2 * this.L + Math.PI * this.r - o.u;   // abscisse le long de la ligne
     if (s !== undefined) for (const ps of this.pylS) { const dd = Math.abs(s - ps); if (dd < 10) k = Math.min(k, 0.22 + 0.78 * sm(dd / 10)); }   // le siège ne balance presque plus près d'un pylône
-    const amp = (w - 0.05) * 0.42 * k * (1 + 0.45 * Math.sin(time * 0.6 + 1.3)), ph = (o.u || 0) * 0.06;
+    const amp = (w - 0.05) * (this.T.s3 ? 0.1 : 0.42) * k * (1 + 0.45 * Math.sin(time * 0.6 + 1.3)), ph = (o.u || 0) * 0.06;
     o.g.rotateZ(amp * (Math.sin(time * 1.6 + ph) + 0.35 * Math.sin(time * 3.1 + ph * 2)));
     o.g.rotateX(amp * 0.45 * Math.sin(time * 1.2 + ph * 1.7));
   }
