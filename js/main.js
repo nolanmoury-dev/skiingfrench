@@ -687,7 +687,7 @@ const audio = new GameAudio(); lifthooks.clack = (x, y, z, v) => audio.clack(x, 
 const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, xp: 0, lv: 1 };
 const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
-const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
+const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) * (T.s3 ? 2.6 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
 const pisteCost = (lv, len) => Math.round((len * (30 + lv * 12)) / 10) * 10;
 let dayPeak = 0;
 const CROWD = 8;                                                    // chaque skieur affiché représente 8 clients : sinon une station de 100 skieurs ne rembourserait jamais ses remontées
@@ -714,7 +714,7 @@ function refund(cost, what) {
   audio?.sfx("cash"); floatMoney("+" + fmt(v), "pos");
 }
 function runningCosts() {
-  let r = 0; for (const l of lifts) if (l.running && !l.emergency && !l.building) r += (RUN[l.T.kind] || 0.8) * (l.speedPct / 100);
+  let r = 0; for (const l of lifts) if (l.running && !l.emergency && !l.building) r += (l.T.s3 ? 9 : RUN[l.T.kind] || 0.8) * (l.speedPct / 100);
   if (season !== "ete") r += 2.8 * eqs.filter((e) => e.type === "canon_a_neige" && e.on).length;
   if (r && !(sandbox && sbo.nocost)) earn("Énergie", -r);
 }
@@ -746,7 +746,7 @@ $("fin-price").oninput = (e) => { bank.price = +e.target.value; skiers.price = b
 function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0, nm = "") {
   counters[key] = (counters[key] || 0) + 1;
   const T0 = TYPES[key], ddx = b.x - a.x, ddz = b.z - a.z, LL = Math.hypot(ddx, ddz) || 1, yaw0 = Math.atan2(ddx / LL, ddz / LL);   // gares de départ et d'arrivée : le terrain est aplani dessous
-  const dim = T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
+  const dim = T0.s3 ? [12, 15] : T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
   const pads0 = [a, b].map((p) => height.level(p.x, p.z, yaw0, dim[0], dim[1], undefined, 16));
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
   l.pads = pads0; clearTrees(); l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); if (nm) l.setName(nm); scene.add(l.group); lifts.push(l);
@@ -756,7 +756,7 @@ function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0, nm = "") {
 /* Chantier : 1 h à 1 jour de jeu selon le type et la longueur ; les camions de l'entrepôt restent sur place tout ce temps */
 const nowMin = () => gameDay * 1440 + gameMin;
 const BUILD_K = { surface: 0.6, belt: 0.4, chair: 1, cabin: 1.6, tram: 2, funi: 2.2 };
-function buildMinutes(l) { return Math.round(Math.max(60, Math.min(1440, (60 + l.L * 0.9) * (BUILD_K[l.T.kind] || 1) * (l.T.detach ? 1.3 : 1))) / 5) * 5; }
+function buildMinutes(l) { return Math.round(Math.max(60, Math.min(1440, (60 + l.L * 0.9) * (BUILD_K[l.T.kind] || 1) * (l.T.detach ? 1.3 : 1) * (l.T.s3 ? 1.6 : 1))) / 5) * 5; }
 function startWork(l, minutes) {
   l.building = true; l.buildTotal = buildMinutes(l); l.buildEnd = nowMin() + minutes; l.running = false; l.group.visible = false;
   const a = l.A, b = l.B; fleet?.job(a.x, a.z, { until: l.buildEnd, name: l.name }); fleet?.job(b.x, b.z, { until: l.buildEnd, name: l.name });
@@ -975,7 +975,7 @@ function refreshUI() {
 }
 setInterval(refreshUI, 250);
 
-$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi") toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
+$("lp-start").onclick = () => { if (!selected) return; if (!selected.running && !selected.emergency && !selected.building) audio.sfx("start"); if (selected.building) return toast("Chantier en cours : " + Math.round(liftProgress(selected) * 100) + " %."); if (selected.emergency) return toast("Arrêt d'urgence actif : réarme d'abord la remontée."); if (wx.windLevel >= 2 && selected.T.kind !== "funi" && !(selected.T.s3 && wx.windLevel < 3)) toast("⚠ Vent " + (wx.windLevel === 3 ? "violent" : "fort") + " : cette remontée risque de se rompre !"); selected.running = true; };
 $("lp-stop").onclick = () => { if (selected) { if (selected.running) audio.sfx("stop"); selected.running = false; } };
 $("lp-emerg").onclick = () => { if (selected) { selected.emergency = true; audio.sfx("alarm"); } };
 function repairDone(l) { l.repairing = false; l.fault = null; l.windBroke = false; l.fixBreak?.(); l.wear = Math.min(l.wear || 0, 300); l.emergency = false; l.running = false; }
@@ -1349,7 +1349,7 @@ function windUI() {
 function windRisk(gm) {
   if (sandbox && sbo.safe) return;
   const lv = wx.windLevel; if (lv < 2) return; const p = gm / (lv === 3 ? 700 : 5000);
-  for (const l of lifts) if (l.running && !l.emergency && !l.building && l.T.kind !== "funi" && Math.random() < p) windBreak(l);
+  for (const l of lifts) if (l.running && !l.emergency && !l.building && l.T.kind !== "funi" && !(l.T.s3 && lv < 3) && Math.random() < p * (l.T.s3 ? 0.3 : 1)) windBreak(l);   // le 3S ne risque rien en vent orange
 }
 function windBreak(l) {
   l.emergency = true; l.running = false; l.fault = "rupture sous l'effet du vent"; l.windBroke = true;
@@ -1959,3 +1959,4 @@ function showGate() {
   card.append(inp, err, go); ov.append(card); document.body.append(ov); setTimeout(() => inp.focus(), 100);
 }
 startDemo(); startIntro(); if (!intro) showGate();
+
