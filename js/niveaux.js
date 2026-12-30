@@ -8,8 +8,8 @@ export const BUILD_LEVEL = {                                                    
 export const PISTE_LEVEL = [1, 1, 5, 6];                                         // verte, bleue, rouge, noire
 export const BIATHLON_LEVEL = 8;
 /* les télésièges à pinces fixes restent au niveau 1 : le tutoriel en a besoin */
-export const liftLevel = (T) => (T.kind === "tram" ? 9 : T.kind === "funi" ? 7 : T.kind === "cabin" ? 5 : T.kind === "chair" && T.detach ? 3 : 1);
-const NEWS = { 3: "télésièges débrayables", 5: "télécabines, pistes rouges", 6: "pistes noires", 7: "funiculaire", 8: "biathlon", 9: "téléphérique" };
+export const liftLevel = (T) => (T.s3 || T.kind === "tram" ? 9 : T.kind === "funi" ? 7 : T.kind === "cabin" ? 5 : T.kind === "chair" && T.detach ? 3 : 1);
+const NEWS = { 3: "télésièges débrayables", 5: "télécabines, pistes rouges", 6: "pistes noires", 7: "funiculaire", 8: "biathlon", 9: "téléphérique, télécabine 3S" };
 
 export class Niveaux {
   /* api : { bank() → objet sauvegardé (xp, lv), free() → bac à sable, up(niveau, message) } */
