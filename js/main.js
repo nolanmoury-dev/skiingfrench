@@ -13,6 +13,7 @@ import { Tuto } from "./tuto.js";
 import { skiRigGeo, bikeRigGeo } from "./skiermodels.js";
 import { AVAL_EQ, makeAvalProp, Avalanche } from "./avalanche.js";
 import { Construire } from "./construire.js";
+import { Graphics, snowMaterial, treeGeometry, treeMaterial } from "./graphics.js";
 import { Niveaux, liftLevel, PISTE_LEVEL, BIATHLON_LEVEL, BUILD_LEVEL } from "./niveaux.js";
 import { makeModel, MODEL_SIZE } from "./modeles_construction.js";
 import { Road, Traffic, STOPS, isStop, makeStop, makeCrosswalk, makePlanSign, makeRestaurant, planCanvas, planTex } from "./town.js";
@@ -87,7 +88,7 @@ const newSeed = () => Math.floor(Math.random() * 1e6);
 /* ---------- Scène ---------- */
 const canvas = $("scene");
 const TOUCH = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !TOUCH });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
 if (TOUCH) document.body.classList.add("is-touch");
 renderer.shadowMap.enabled = true;
@@ -108,14 +109,16 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff4e0, 2.2);
 sun.position.set(-160, 220, 90);
 sun.castShadow = true;
-sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
+sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 10, far: 800 });
 scene.add(sun, sun.target);
+const gfx = new Graphics(renderer, scene, camera, sun), sunOff = new THREE.Vector3();
 
 /* ---------- Monde (régénérable) ---------- */
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-const treeGeo = new THREE.ConeGeometry(2.2, 8, 7); treeGeo.translate(0, 4, 0);
+const treeGeo = treeGeometry();
 const treeMat = new THREE.MeshStandardMaterial({ color: 0x1f4a47, roughness: 0.9 });
+snowMaterial(terrainMat); treeMaterial(treeMat);
 let terrain = null, trees = null, treePts = [], mapBase = null, treeM0 = null;
 /* Saisons : hiver (neige) / été (herbe, vélo). seasonT : 0 = hiver, 1 = été, avec fondu. */
 let season = "hiver", seasonSince = 0, seasonT = 0, seasonGoal = 0, terrainCols = null;
@@ -130,8 +133,8 @@ function nightAmt(min) {                                   // 0 = plein jour, 1 
 function applyLight() {
   const t = seasonT, n = nightT;
   sky.copy(SEA.skyW).lerp(SEA.skyS, t).lerp(NI.sky, n * 0.95).lerp(WX_GREY, wx.dark * 0.75 * (1 - n)); scene.fog.color.copy(sky);
-  hemi.color.copy(SEA.hsW).lerp(SEA.hsS, t).lerp(NI.hs, n); hemi.groundColor.copy(SEA.hgW).lerp(SEA.hgS, t).lerp(NI.hg, n); hemi.intensity = (1 - 0.7 * n) * (1 - 0.25 * wx.dark);
-  sun.color.copy(SEA.sunW).lerp(SEA.sunS, t).lerp(NI.sun, n); sun.intensity = (2.2 + 0.3 * t) * (1 - 0.88 * n) * (1 - 0.7 * wx.dark);
+  hemi.color.copy(SEA.hsW).lerp(SEA.hsS, t).lerp(NI.hs, n); hemi.groundColor.copy(SEA.hgW).lerp(SEA.hgS, t).lerp(NI.hg, n); hemi.intensity = 0.55 * (1 - 0.6 * n) * (1 - 0.25 * wx.dark);
+  sun.color.copy(SEA.sunW).lerp(SEA.sunS, t).lerp(NI.sun, n); sun.intensity = (2.7 + 0.2 * t) * (1 - 0.88 * n) * (1 - 0.7 * wx.dark);
 }
 function blendSeason(t) {
   seasonT = t;
@@ -1563,7 +1566,7 @@ renderer.setAnimationLoop(() => {
     if (camera.position.y < g) camera.position.y = g;
   }
   const c0 = mode === "fps" ? camera.position : controls.target;
-  sun.target.position.set(c0.x, 0, c0.z); sun.position.set(c0.x - 160, 220, c0.z + 90);
+  sun.target.position.set(c0.x, c0.y, c0.z); gfx.sunOffset(gameMin, season === "ete", sunOff); sun.position.set(c0.x + sunOff.x, c0.y + sunOff.y, c0.z + sunOff.z);
   { const n = nightAmt(gameMin); if (Math.abs(n - nightT) > 0.002) { nightT = n; applyLight(); fx?.setNight(n); fleet?.setNight(n); if (skiers) skiers.dark = n > 0.5; } }
   if (playing) {
     wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
@@ -1597,6 +1600,7 @@ renderer.setAnimationLoop(() => {
   }
   if (!$("map").classList.contains("hidden")) drawMap();
   help(); updatePrompt();
+  gfx.update(dt, { skyColor: sky, sunColor: sun.color, night: nightT, storm: wx.dark, summer: seasonT > 0.5, focus: c0, dist: mode === "fps" ? 70 : camera.position.distanceTo(controls.target) });
   renderer.render(scene, camera);
 });
 
@@ -1959,4 +1963,3 @@ function showGate() {
   card.append(inp, err, go); ov.append(card); document.body.append(ov); setTimeout(() => inp.focus(), 100);
 }
 startDemo(); startIntro(); if (!intro) showGate();
-
