@@ -571,6 +571,7 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 function touchUI(nearCon, nearSta) {                      // montre seulement les boutons utiles
   const t = TOUCH && playing, free = !overlayOpen(), fps = mode === "fps", building = !!(build || pbuild || ebuild);
   $("touch").classList.toggle("hidden", !t);
+  tabFab.classList.toggle("hidden", !t || !free || building || mont.active);
   if (!t) return;
   const show = (id, v) => $(id).classList.toggle("hidden", !v);
   $("joy").classList.toggle("hidden", !free || !!ride || !!selected);
@@ -1290,6 +1291,11 @@ $("btn-fs").onclick = $("btn-fs-menu").onclick = toggleFullscreen;
 $("btn-cam").onclick = toggleCam;
 $("btn-map").onclick = () => toggle($("map"));
 $("btn-tab").onclick = () => toggle($("tablet"));
+/* Sur téléphone, la barre du haut peut déborder (alerte vent…) : bouton tablette toujours accessible */
+const tabFab = document.createElement("button"); tabFab.id = "tab-fab"; tabFab.className = "hidden"; tabFab.textContent = "📱"; tabFab.title = "Tablette"; tabFab.setAttribute("aria-label", "Ouvrir la tablette");
+tabFab.style.cssText = "position:absolute;right:max(12px,env(safe-area-inset-right));top:calc(70px + env(safe-area-inset-top));width:58px;height:58px;border-radius:50%;border:3px solid #fff;background:rgba(0,0,0,.65);font-size:27px;line-height:1;z-index:4;touch-action:manipulation";
+tabFab.onclick = () => toggle($("tablet")); $("hud").append(tabFab);
+$("btn-tab").parentElement.style.overflowX = "auto";        // et la barre du haut peut se faire glisser
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = closeAll));
 
 addEventListener("keydown", (e) => {
@@ -1601,6 +1607,7 @@ function resize() {
 }
 addEventListener("resize", resize);
 resize();
+lifthooks.eye = camera.position;                         // mécanismes des gares affichés seulement de près
 /* ---------- App Montagne ---------- */
 function freeAmount(x, z) {                               // 0 sous les constructions, 1 en pleine montagne
   let d = road.near(x, z).d - 20;
