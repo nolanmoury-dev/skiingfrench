@@ -741,7 +741,7 @@ const audio = new GameAudio(); lifthooks.clack = (x, y, z, v) => audio.clack(x, 
 const bank = { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, xp: 0, lv: 1 };
 const fmt = (n) => Math.round(n).toLocaleString("fr-FR") + " €";
 const BASEC = { surface: 15000, belt: 8000, chair: 40000, cabin: 90000, tram: 180000, funi: 220000 }, PERM = { surface: 70, belt: 50, chair: 200, cabin: 380, tram: 650, funi: 750 };
-const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) * (T.s3 ? 2.6 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
+const liftCost = (key, L) => { const T = TYPES[key], np = T.span ? Math.max(0, Math.round(L / T.span) - 1) : 0; return Math.round(((BASEC[T.kind] || 40000) + (PERM[T.kind] || 200) * L + np * 3000 * (T.pw || 1)) * (T.detach ? 1.35 : 1) * (T.s3 ? 2.6 : 1) * (T.mix ? 1.35 : 1) / 100) * 100; };   // + pylônes : plus la remontée est lourde, plus il y en a
 const pisteCost = (lv, len) => Math.round((len * (30 + lv * 12)) / 10) * 10;
 let dayPeak = 0;
 const CROWD = 8;                                                    // chaque skieur affiché représente 8 clients : sinon une station de 100 skieurs ne rembourserait jamais ses remontées
@@ -913,9 +913,10 @@ function liftIcon(key) {
     c.strokeStyle = "#23272e"; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x0, y0 - 26); c.lineTo(x1, y1 - 26); c.stroke();
     if (k !== "surface") for (const t of [0.04, 0.5, 0.96]) { const [x, y] = at(t); c.fillStyle = "#8d98a8"; c.fillRect(x - 2, y - 28, 4, 30); c.fillRect(x - 6, y - 30, 12, 3); }
     for (const t of k === "tram" ? [0.55] : [0.22, 0.5, 0.78]) {
+      const k = T.mix && t === 0.5 ? "cabin" : T.kind;
       const [x, y] = at(t), top = y - 26 + (k === "tram" ? 0 : 0);
       c.strokeStyle = "#23272e"; c.lineWidth = 1.4;
-      if (k === "chair") { const n = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6 }[key] || 2, w = 4 + n * 4; c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 16); c.stroke(); c.fillStyle = col; c.fillRect(x - w / 2, top + 16, w, 4); c.fillRect(x - w / 2, top + 9, w, 2.5); for (let i = 0; i < n; i++) { c.fillStyle = ["#f0a020", "#2f6fb8", "#1fa64a", "#d8323b", "#8a3fb8", "#f4f7fb"][i]; c.fillRect(x - w / 2 + 2 + i * 4, top + 11, 3, 5); } }
+      if (k === "chair") { const n = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6, tmx: 6 }[key] || 2, w = 4 + n * 4; c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 16); c.stroke(); c.fillStyle = col; c.fillRect(x - w / 2, top + 16, w, 4); c.fillRect(x - w / 2, top + 9, w, 2.5); for (let i = 0; i < n; i++) { c.fillStyle = ["#f0a020", "#2f6fb8", "#1fa64a", "#d8323b", "#8a3fb8", "#f4f7fb"][i]; c.fillRect(x - w / 2 + 2 + i * 4, top + 11, 3, 5); } }
       else if (k === "cabin") { c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 8); c.stroke(); c.fillStyle = col; c.fillRect(x - 10, top + 8, 20, 6); c.fillStyle = "#9ed0ff"; c.fillRect(x - 10, top + 14, 20, 9); c.fillStyle = col; c.fillRect(x - 10, top + 23, 20, 3); }
       else if (k === "tram") { c.beginPath(); c.moveTo(x - 7, top); c.lineTo(x - 7, top + 6); c.moveTo(x + 7, top); c.lineTo(x + 7, top + 6); c.stroke(); c.fillStyle = "#d8323b"; c.fillRect(x - 24, top + 20, 48, 11); c.fillStyle = "#9ed0ff"; c.fillRect(x - 24, top + 8, 48, 12); c.fillStyle = "#f4f7fb"; c.fillRect(x - 24, top + 6, 48, 3); }
       else { c.beginPath(); c.moveTo(x, top); c.lineTo(x, top + 22); c.stroke(); c.fillStyle = "#23272e"; c.beginPath(); c.arc(x, top + 23, 4, 0, 7); c.fill(); }
@@ -1002,6 +1003,7 @@ function refreshUI() {
     }
   }
   const l = selected; if (!l) return;
+  paintUI(l);
   const T = l.T, fixedKind = T.kind === "tram" || T.kind === "funi" || T.kind === "belt";
   $("lp-name").style.cursor = "pointer"; $("lp-name").title = "Cliquer pour renommer"; $("lp-name").onclick = () => renameLift(l);
   if (lpX) lpX.cl.textContent = l.closed ? "✅ Rouvrir au public" : "⛔ Fermer au public";
@@ -1057,6 +1059,33 @@ document.querySelectorAll("[data-pct]").forEach((b) => (b.onclick = () => { if (
 $("lp-start").addEventListener("click", refreshUI); $("lp-stop").addEventListener("click", refreshUI); $("lp-emerg").addEventListener("click", refreshUI); $("lp-reset").addEventListener("click", refreshUI); $("lp-rev").addEventListener("click", refreshUI);
 $("lp-range").addEventListener("input", refreshUI);
 $("lp-del").onclick = () => { const l = selected; if (l) { refund(liftCost(l.key, l.L), l.name); select(null); removeLift(l); refreshUI(); } };
+/* ---- Peinture des cabines / sièges : une remontée à la fois, payante ---- */
+const COLORS = [["Rouge", "#d11f1a"], ["Bleu", "#1a61c7"], ["Vert", "#1f9447"], ["Orange", "#e65a14"], ["Jaune", "#f2c014"], ["Violet", "#7a4ac8"], ["Rose", "#d84a9a"], ["Noir", "#1c1f26"], ["Blanc", "#f2f2f4"]];
+const paintBox = document.createElement("div"), paintDots = document.createElement("div"), paintBtn = document.createElement("button"), paintReset = document.createElement("button");
+let paintPick = null, paintFor = null;
+const paintCost = (l) => 2000 + 150 * l.veh.length;
+function paintUI(l) {
+  paintBox.classList.toggle("hidden", !l || !l.canPaint); if (!l || !l.canPaint) return;
+  if (paintFor !== l) { paintFor = l; paintPick = null; }
+  [...paintDots.children].forEach((d) => (d.style.boxShadow = d.dataset.c === (paintPick || l.color) ? "0 0 0 3px #2f6fb8" : "none"));
+  const chairs = l.T.kind === "chair", what = l.T.mix ? "sièges et cabines" : chairs ? "sièges" : "cabines";
+  paintBox.firstChild.textContent = `Couleur des ${what}`;
+  paintBtn.disabled = !paintPick || paintPick === l.color; paintBtn.textContent = `🎨 Peindre (${fmt(paintCost(l))})`;
+  paintReset.classList.toggle("hidden", !l.color);
+}
+{
+  const h = document.createElement("p"); h.className = "empty";
+  paintDots.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 10px";
+  for (const [n, c] of COLORS) {
+    const d = document.createElement("button"); d.title = n; d.setAttribute("aria-label", n); d.dataset.c = c;
+    d.style.cssText = `width:34px;height:34px;min-height:34px;border-radius:50%;border:2px solid #888;background:${c};cursor:pointer`;
+    d.onclick = () => { paintPick = c; paintUI(selected); }; paintDots.append(d);
+  }
+  paintBtn.className = "btn wide"; paintReset.className = "btn mini"; paintReset.textContent = "Couleur d'origine";
+  paintBtn.onclick = () => { const l = selected; if (!l || !paintPick || paintPick === l.color) return; if (!spend("Peinture", paintCost(l), `Peinture ${l.name}`)) return; l.setColor(paintPick); toast(`🎨 ${l.name} repeinte.`); paintUI(l); };
+  paintReset.onclick = () => { const l = selected; if (l) { l.setColor(null); paintPick = null; paintUI(l); } };
+  paintBox.append(h, paintDots, paintBtn, paintReset); $("lp-wear").after(paintBox);
+}
 $("lp-close").onclick = () => (consoleOpen ? closeConsole() : select(null));
 for (const [key, T] of Object.entries(TYPES)) {
   const b = document.createElement("button"); b.className = "btn"; b.textContent = T.label; b.title = `${T.min} à ${T.max} m`;
@@ -1135,7 +1164,7 @@ function toggleSkis() {
 function updateSkis() {
   const seated = ride && ride.l.T.kind === "chair";
   const bk = season === "ete";
-  skiRig.visible = skis && !bk && (!ride || SKI_KINDS.includes(ride.l.T.kind)); bikeRig.visible = skis && bk && !ride;
+  skiRig.visible = skis && !bk && (!ride || (SKI_KINDS.includes(ride.l.T.kind) && !ride.o.cab)); bikeRig.visible = skis && bk && !ride;
   if (!skiRig.visible && !bikeRig.visible) return;
   const yaw = camera.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
   const tilt = seated ? 0.25 : Math.atan2(height(camera.position.x + fx * 0.9, camera.position.z + fz * 0.9) - height(camera.position.x - fx * 0.9, camera.position.z - fz * 0.9), 1.8);
@@ -1176,12 +1205,12 @@ function tryBoard() {
   if (mode !== "fps" || ride || overlayOpen()) return;
   const { st } = nearby();
   if (!st) return toast("Va dans la gare de départ d'une remontée pour embarquer.");
-  if (SKI_KINDS.includes(st.T.kind) && !skis) return toast(season === "ete" ? "Enfourche d'abord ton vélo (K)." : "Enfile d'abord tes skis (K).");
-  const r = st.boardAt(player.x, player.z);
+  if (SKI_KINDS.includes(st.T.kind) && !st.T.mix && !skis) return toast(season === "ete" ? "Enfourche d'abord ton vélo (K)." : "Enfile d'abord tes skis (K).");
+  const r = st.boardAt(player.x, player.z, !!st.T.mix && !skis);
   if (!r.o) return toast(r.why);
   fwd.set(0, 0, 1).applyQuaternion(r.o.g.quaternion);
   ride = { l: st, o: r.o, t: 0, from: camera.position.clone(), yawOff: wrapAngle(player.yaw - Math.atan2(-fwd.x, -fwd.z)) };
-  vel.x = vel.z = 0; toast(`Embarquement : ${st.name}`);
+  vel.x = vel.z = 0; toast(`Embarquement : ${st.name}${st.T.mix ? (r.o.cab ? " (cabine)" : " (siège)") : ""}`);
 }
 function rideStep(dt) {
   const { l, o } = ride;
@@ -1207,7 +1236,7 @@ function updatePrompt() {
     if (!build && !ride && !consoleOpen && !overlayOpen()) {
       const { con, st: sta } = nearby(), parts = [];
       if (con) parts.push(`${TOUCH ? "🎛 Pupitre" : "E : pupitre de commande"} ${con.name}`);
-      if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !skis ? (season === "ete" ? (TOUCH ? "🚲 Enfourche ton vélo" : "K : enfourcher le vélo") : TOUCH ? "⛷ Enfile tes skis" : "K : enfiler les skis") : `${TOUCH ? "🚡 Embarquer" : "B : embarquer"} (${sta.name})`);
+      if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !sta.T.mix && !skis ? (season === "ete" ? (TOUCH ? "🚲 Enfourche ton vélo" : "K : enfourcher le vélo") : TOUCH ? "⛷ Enfile tes skis" : "K : enfiler les skis") : `${TOUCH ? "🚡 Embarquer" : "B : embarquer"} (${sta.name})`);
       t = parts.join("   ·   ");
     }
   }
@@ -1235,7 +1264,7 @@ function startGame(data, kind) {
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
   bulk = true;
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
-  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } }
+  for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } if (j.col) lifts[lifts.length - 1].setColor(j.col); }
   for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); if (j.sn !== undefined) np.snow = j.sn; }
   cons.load(data?.cn);
   for (const [t, x, z, y, on, pp, cl, nmq, au] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (au) ne.auto = true; if (cl) setEqClosed(ne, true); } }
