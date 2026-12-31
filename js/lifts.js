@@ -60,6 +60,9 @@ function pmesh(set, name, m, centered) {
   if (centered) o.position.copy(p.c); o.castShadow = true; return o;
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
+const SHELL = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
+const SHELL_GLASS = new THREE.MeshStandardMaterial({ color: 0x5f86ad, metalness: 0.6, roughness: 0.1, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+const quadGeo = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(12, 2)); g.computeVertexNormals(); return g; };
 /* ---- Pylône de télésiège réaliste : un seul maillage fusionné (couleurs par sommet) + galets qui tournent ---- */
 export const lifthooks = { clack: null, eye: null };                 // appelé quand un véhicule passe sur un pylône : (x, y, z, vitesse m/s)
 const PYM = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.5, side: THREE.DoubleSide });
@@ -399,7 +402,8 @@ export class Lift {
     const n = new THREE.Group(); n.scale.set(sc, hl / 4.3, sc); n.position.z = -end * z0 * sc; n.rotation.y = end < 0 ? Math.PI : 0;
     const P = R0 + (half + 0.9) / sc, Z = deb ? 6.7 : 4.2, own = (o) => { o.userData.lift = this; this.pick.push(o); return o; };
     n.add(own(pmesh(set, deb ? "GareDebrayable_Quai" : "GareFixe_Quai", PM.concrete)));
-    n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.95, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.77, 0));        // toit au-dessus du câble
+    if (deb) this.shell(n, P, Z, own);
+    else n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.95, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.77, 0));        // toit au-dessus du câble
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, 5.75, 0.3, PM.steel, sx * P, 2.87, sz * (Z - 0.4))));
     if (deb) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
       const o = pmesh(set, nm, PM.rubber, true); o.position.x = (nm.includes("_L_") ? -1 : 1) * R0; n.add(o);     // pneus sous les pinces : leur vitesse = celle du véhicule en gare
@@ -410,6 +414,52 @@ export class Lift {
     }
     this.mechanism(n, { deb, end, R0, z0, P, Z, sc });
     g.add(n);
+  }
+
+  shell(n, P, Z, own) {
+    const wood = this.T.kind === "cabin", W = P + 0.55, N = 20, y0 = 5.05, H = 2.35, L = Z + 0.3;
+    const prof = (t, k = 1) => { const c = Math.cos(t), s = Math.sin(t); return [Math.sign(c) * Math.pow(Math.abs(c), 0.55) * W * k, y0 + Math.pow(Math.max(0, s), 0.65) * H * k]; };
+    const add = (pos, col, m, pick) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+      if (col) { const c = new THREE.Color(col), a = []; for (let i = 0; i < pos.length; i += 3) a.push(c.r, c.g, c.b); g.setAttribute("color", new THREE.Float32BufferAttribute(a, 3)); }
+      const o = new THREE.Mesh(g, m); o.castShadow = m !== SHELL_GLASS; this.own.push(g); n.add(pick ? own(o) : o); return o;
+    };
+    const parts = [];
+    const strip = (a, b, z0, z1, col, k = 1) => { const [x0, ya] = prof(a, k), [x1, yb] = prof(b, k); parts.push({ g: quadGeo([x0, ya, z0], [x1, yb, z0], [x1, yb, z1], [x0, ya, z1]), col }); };
+    const bands = 9;                                     // lames du capot, deux teintes, avec joints sombres
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI, b = ((i + 1) / N) * Math.PI, top = i >= 7 && i < 13;
+      for (let j = 0; j < bands; j++) {
+        const z0 = -L + (2 * L * j) / bands, z1 = -L + (2 * L * (j + 1)) / bands - 0.04;
+        strip(a, b, z0, z1, top ? 0xeef3f8 : wood ? (j % 2 ? 0xb07c48 : 0xbd8a55) : j % 2 ? 0xc3cad2 : 0xd2d8de);   // neige sur le dessus
+        strip(a, b, z1, z1 + 0.04, 0x2a2e35);
+      }
+      for (const z of [-L - 0.02, L - 0.2]) strip(a, b, z, z + 0.22, 0x1d232c, 1.025);      // jonc noir aux deux bouts
+    }
+    const edge = Math.max(3.12, (this.T.model === "ts6" ? 3.45 : 0));          // garde-corps au bord du quai, hors du passage des sièges
+    for (const s of [-1, 1]) {
+      parts.push(gBox(0.14, 0.22, 2 * L, s * W, y0 - 0.02, 0, 0x1d232c), gBox(0.18, 0.28, 2 * Z - 0.3, s * (P - 0.05), 5.55, 0, 0x2456a6));   // rives + poutres bleues
+      for (let z = -Z + 0.3; z <= Z - 0.3; z += 0.55) parts.push(gBox(0.05, 0.55, 0.05, s * edge, 0.68, z, 0x9aa3ad));                    // garde-corps
+      for (const y of [0.62, 0.96]) parts.push(gBox(0.06, 0.06, 2 * Z - 0.5, s * edge, y, 0, 0xb9c2cc));
+      for (let z = -Z + 0.1; z <= Z - 0.1; z += 0.32) parts.push(gBox(0.1, 0.52, 0.2, s * (edge + 0.1), 0.14, z, 0x6e4a2a));          // bardage bois du quai
+    }
+    for (let z = -Z + 1; z <= Z - 1; z += 1.9) parts.push(gBox(2 * P, 0.14, 0.14, 0, 6.02, z, 0x2456a6));
+    for (const s of [-1, 1]) {                                                              // tapis d'embarquement rayé et liseré jaune
+      parts.push(gBox(0.95, 0.04, 2 * Z - 1.6, s * 0.75, 0.43, 0, 0x1b1e24), gBox(0.09, 0.05, 2 * Z - 1.6, s * 1.3, 0.44, 0, 0xf2c014));
+      for (let z = -Z + 1; z < Z - 1; z += 0.5) parts.push(gBox(0.9, 0.05, 0.04, s * 0.75, 0.44, z, 0x5b626d));
+    }
+    const glass = [];                                                                       // verrière aux deux pignons, avec montants
+    for (const z of [-L + 0.15, L - 0.15]) {
+      for (let i = 0; i < N; i++) {
+        const [x0, ya] = prof((i / N) * Math.PI, 0.985), [x1, yb] = prof(((i + 1) / N) * Math.PI, 0.985), base = 6.15;
+        if (Math.max(ya, yb) <= base) continue;
+        glass.push(x0, base, z, x1, base, z, x1, Math.max(base, yb), z, x0, base, z, x1, Math.max(base, yb), z, x0, Math.max(base, ya), z);
+      }
+      parts.push(gBox(2 * W * 0.93, 0.12, 0.1, 0, 6.15, z, 0x1d232c));
+      for (let x = -W * 0.75; x <= W * 0.76; x += W * 0.3) { const t = Math.acos(Math.sign(x) * Math.pow(Math.abs(x) / (W * 0.985), 1 / 0.55)), top = prof(t, 0.985)[1]; if (top > 6.3) parts.push(gBox(0.06, top - 6.15, 0.07, x, (top + 6.15) / 2, z, 0x1d232c)); }
+    }
+    add(glass, null, SHELL_GLASS);
+    const g = mergeParts(parts); this.own.push(g); const o = new THREE.Mesh(g, SHELL); o.castShadow = true; n.add(own(o));
   }
 
   /* ---- Mécanique visible à pied sous le toit : moteur et frein (gare haute), vérins de tension (gare basse),
