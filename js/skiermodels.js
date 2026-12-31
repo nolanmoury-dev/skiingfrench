@@ -50,6 +50,13 @@ function skisParts(o, batons = true) {
   }
   return G;
 }
+/* skis et bâtons tenus à la main (pour entrer dans une cabine) */
+function carried(o) {
+  const G = [];
+  for (const [x, z] of [[-0.4, 0.14], [-0.4, 0.21]]) G.push(limbXYZ([x, 0.28, z], [x, 1.88, z], 0.1, 0.03, o.ski), limbXYZ([x, 1.86, z], [x, 2.0, z - 0.07], 0.09, 0.025, o.ski), limbXYZ([x, 0.95, z + 0.02], [x, 1.2, z + 0.02], 0.08, 0.05, 0x1d232c));
+  for (const x of [0.38, 0.45]) G.push(limbXYZ([x, 0.05, 0.16], [x, 1.08, 0.16], 0.022, 0.022, 0x9aa3ad), limbXYZ([x, 1.0, 0.16], [x, 1.12, 0.16], 0.04, 0.04, 0x1d232c));
+  return G;
+}
 /* assis sur un télésiège : hanche à 0,6 m du repose-pieds, cuisses à l'horizontale, jambes pendantes */
 function seated(o) {
   const s = BODY(o.summer), H = 0.6, G = [], dy = H - 0.98, legC = o.summer ? 0x2a3f5a : MODELS[s].Jambe_G.c;
@@ -95,7 +102,7 @@ export function skierGeo(pose, o) {
   if (pose === "bike") return merge(rider(o));
   if (pose === "seat") return merge(seated(o));
   const withSki = !o.summer && !o.noSki;
-  return merge([...standing(o, withSki ? 0.08 : 0), ...(withSki ? skisParts(o) : [])]);
+  return merge([...standing(o, withSki ? 0.08 : 0), ...(withSki ? skisParts(o) : []), ...(o.carry && !o.summer ? carried(o) : [])]);
 }
 /* pièces du joueur en vue subjective : avant = −z (repère de la caméra) */
 export function skiRigGeo(color = 0x1fa6d0) { const g = merge(skisParts({ ski: color })); g.rotateY(Math.PI); return g; }
