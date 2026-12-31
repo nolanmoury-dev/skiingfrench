@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, ...o });
 const MATS = {
-  Cabin_Body: M(0xd11f1a, { roughness: 0.4 }), Cabin_Accent: M(0xf2f2f4, { roughness: 0.5 }),
+  Cabin_Body: M(0x1c222c, { roughness: 0.28, metalness: 0.45 }), Cabin_Accent: M(0xf2f2f4, { roughness: 0.5 }),
   Window_Glass: M(0x7fb4d6, { roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }),
   Metal_Dark: M(0x292b30, { metalness: 0.6, roughness: 0.4 }), Metal_Steel: M(0x949aa1, { metalness: 0.75, roughness: 0.3 }),
   Interior_Seat: M(0x73472a, { roughness: 0.9 }), Rubber_Bumper: M(0x151517, { roughness: 0.95 }),
@@ -70,10 +70,64 @@ function make3s() {
   return root;
 }
 
+/* ---- Cabine arrondie (vitrée, cadres noirs, neige sur le toit) ---- */
+const rrect = (w, y0, y1, r, path = new THREE.Shape()) => {
+  const x = w / 2;
+  path.moveTo(-x + r, y0); path.lineTo(x - r, y0); path.quadraticCurveTo(x, y0, x, y0 + r); path.lineTo(x, y1 - r); path.quadraticCurveTo(x, y1, x - r, y1);
+  path.lineTo(-x + r, y1); path.quadraticCurveTo(-x, y1, -x, y1 - r); path.lineTo(-x, y0 + r); path.quadraticCurveTo(-x, y0, -x + r, y0);
+  return path;
+};
+const ext = (shape, len, z) => { const g = new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false, curveSegments: 6 }); g.translate(0, 0, z - len / 2); return g; };
+let CABG = null;
+function roundCabin(root) {
+  if (!CABG) {
+    const half = (top) => {                                  // bas de caisse (top = false) ou toit (top = true)
+      const s = new THREE.Shape();
+      if (top) { s.moveTo(1, -1.5); s.quadraticCurveTo(0.98, -1.12, 0.55, -1.1); s.lineTo(-0.55, -1.1); s.quadraticCurveTo(-0.98, -1.12, -1, -1.5); }
+      else { s.moveTo(-1.01, -2.55); s.quadraticCurveTo(-1, -3.2, -0.45, -3.22); s.lineTo(0.45, -3.22); s.quadraticCurveTo(1, -3.2, 1.01, -2.55); }
+      s.closePath(); return s;
+    };
+    const frame = rrect(2.08, -3.24, -1.08, 0.6); frame.holes.push(rrect(1.82, -3.0, -1.24, 0.48, new THREE.Path()));
+    const pane = rrect(1.86, -2.58, -1.26, 0.46);
+    CABG = { low: ext(half(false), 2.1, 0), roof: ext(half(true), 2.1, 0), frame: ext(frame, 0.16, 0), pane: ext(pane, 0.02, 0), snow: new THREE.BoxGeometry(1.25, 0.09, 1.7), post: new THREE.BoxGeometry(0.07, 1.06, 0.09), bump: new THREE.BoxGeometry(0.14, 0.3, 0.16), snowM: M(0xf4f8fc, { roughness: 0.9 }) };
+  }
+  const add = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = m !== MATS.Window_Glass; root.add(o); return o; };
+  add(CABG.low, MATS.Cabin_Body); add(CABG.roof, MATS.Cabin_Body); add(CABG.snow, CABG.snowM, 0, -1.07, 0);
+  for (const z of [-1.08, 1.08]) { add(CABG.frame, MATS.Cabin_Body, 0, 0, z); add(CABG.pane, MATS.Window_Glass, 0, 0, z); for (const x of [-0.93, 0.93]) add(CABG.bump, MATS.Rubber_Bumper, x, -2.45, z + Math.sign(z) * 0.06); }
+  for (const x of [-0.99, 0.99]) for (const z of [-1, 1]) add(CABG.post, MATS.Cabin_Body, x, -2.02, z);
+  for (const sx of [-1, 1]) for (const e of [-1, 1]) {      // portes coulissantes
+    const h = new THREE.Group(); h.position.z = e * 0.98; h.userData.leaf = true;
+    const pane2 = new THREE.Mesh(DOORG.pane, MATS.Window_Glass); pane2.position.set(sx * 1.0, -2.02, -e * 0.49);
+    const edge = new THREE.Mesh(DOORG.edge, MATS.Metal_Steel); edge.position.set(sx * 1.01, -2.02, -e * 0.96); h.add(pane2, edge); root.add(h);
+  }
+}
+const DOORG = { pane: new THREE.BoxGeometry(0.025, 1.06, 0.96), edge: new THREE.BoxGeometry(0.04, 1.08, 0.04) };
+const HIDDEN = ["Cabin_Lower_Hull", "Cabin_Stripe", "Cabin_Pillars", "Cabin_Windows", "Cabin_Roof", "Cabin_Roof_Cap", "Lower_Bumper"];   // remplacés par la coque arrondie
+
+/* bulle et sièges rembourrés du télésiège 6 places */
+let BUB = null;
+function bubble(root) {
+  BUB ||= {
+    shell: new THREE.CylinderGeometry(1.0, 1.0, 3.45, 16, 1, true, -0.55, 1.95).rotateZ(Math.PI / 2),
+    rim: new THREE.TorusGeometry(1.0, 0.035, 5, 16, 1.95), tube: new THREE.CylinderGeometry(0.035, 0.035, 3.45, 6).rotateZ(Math.PI / 2),
+    back: new THREE.BoxGeometry(0.46, 0.62, 0.13), seat: new THREE.BoxGeometry(0.46, 0.12, 0.5), stripe: new THREE.BoxGeometry(0.06, 0.6, 0.02),
+    glass: M(0x4f79b8, { roughness: 0.05, metalness: 0.5, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide }), stripeM: M(0xb8bec6, { roughness: 0.6 }),
+  };
+  for (let i = 0; i < 6; i++) {
+    const x = (i - 2.5) * 0.54;
+    for (const [g, m, y, z] of [[BUB.back, MATS.Seat_Cushion, -1.92, -0.43], [BUB.seat, MATS.Seat_Cushion, -2.3, -0.2], [BUB.stripe, BUB.stripeM, -1.92, -0.36]]) { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; root.add(o); }
+  }
+  const p = new THREE.Group(); p.position.set(0, -2.15, -0.1); p.userData.bar = true;       // se relève en gare avec le garde-corps
+  const sh = new THREE.Mesh(BUB.shell, BUB.glass); p.add(sh);
+  for (const x of [-1.72, 1.72]) { const r = new THREE.Mesh(BUB.rim, MATS.Metal_Dark); r.rotation.y = -Math.PI / 2; r.rotation.order = "YXZ"; r.rotation.z = -0.38; r.position.x = x; p.add(r); }
+  root.add(p);
+}
+
 export function makeModel(name) {
   if (name === "cabin3s") return make3s();
   const root = new THREE.Group();
   for (const { n, m, g } of geos(name)) {
+    if (name === "cabin" && HIDDEN.includes(n)) continue;
     const mesh = new THREE.Mesh(g, m); mesh.castShadow = m !== MATS.Window_Glass; mesh.name = n;
     const pv = PIVOT[n];
     if (pv) {
@@ -81,7 +135,8 @@ export function makeModel(name) {
       mesh.position.set(-pv[0], -pv[1], -pv[2]); p.add(mesh); root.add(p);
     } else root.add(mesh);
   }
-  if (name === "cabin") for (const sx of [-1, 1]) for (const e of [-1, 1]) root.add(leaf(sx, e));
+  if (name === "cabin") roundCabin(root);
+  if (name === "ts6") bubble(root);
   return root;
 }
 
