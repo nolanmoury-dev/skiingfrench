@@ -60,7 +60,7 @@ function pmesh(set, name, m, centered) {
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
 /* ---- Pylône de télésiège réaliste : un seul maillage fusionné (couleurs par sommet) + galets qui tournent ---- */
-export const lifthooks = { clack: null };                 // appelé quand un véhicule passe sur un pylône : (x, y, z, vitesse m/s)
+export const lifthooks = { clack: null, eye: null };                 // appelé quand un véhicule passe sur un pylône : (x, y, z, vitesse m/s)
 const PYM = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.5, side: THREE.DoubleSide });
 function mergeParts(parts) {
   const gs = parts.map(({ g }) => (g.index ? g.toNonIndexed() : g)); let n = 0; for (const g of gs) n += g.attributes.position.count;
@@ -78,6 +78,7 @@ function gBar(a, b, t, col) {
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); return { g, col };
 }
 let _SHG = null;
+const MECH = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.25, roughness: 0.55, emissive: 0x23262b, side: THREE.DoubleSide }), LAMP = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
 function sheaveGeo() {                                    // galet : bandage noir, moyeu clair, 3 bras (on voit qu'il tourne)
   if (_SHG) return _SHG; const parts = [], cylX = (r, w, col) => { const g = new THREE.CylinderGeometry(r, r, w, 20); g.rotateZ(Math.PI / 2); return { g, col }; };
   parts.push(cylX(0.22, 0.1, 0x1b1d22), cylX(0.14, 0.118, 0xcfd6de));
@@ -101,6 +102,19 @@ function ribbon(pts, perp, half, m) {
   return new THREE.Mesh(g, m);
 }
 
+function cableGeo(pts, r, sides = 4) {
+  const n = pts.length, pos = new Float32Array(n * sides * 3), nor = new Float32Array(n * sides * 3), idx = [], t = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < n; i++) {
+    t.subVectors(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)]).normalize(); a.crossVectors(t, up).normalize(); b.crossVectors(a, t);
+    for (let j = 0; j < sides; j++) {
+      const q = (j / sides) * Math.PI * 2, c = Math.cos(q), s = Math.sin(q), k = (i * sides + j) * 3, x = a.x * c + b.x * s, y = a.y * c + b.y * s, z = a.z * c + b.z * s;
+      pos[k] = pts[i].x + x * r; pos[k + 1] = pts[i].y + y * r; pos[k + 2] = pts[i].z + z * r; nor[k] = x; nor[k + 1] = y; nor[k + 2] = z;
+      if (i < n - 1) { const v = i * sides + j, w = i * sides + ((j + 1) % sides); idx.push(v, w, v + sides, w, w + sides, v + sides); }
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); g.setIndex(idx); return g;
+}
+
 export class Lift {
   constructor(id, key, A, B, h, n) {
     Object.assign(this, { id, key, A, B, h, T: TYPES[key], name: `${TYPES[key].code} ${n}` });
@@ -117,7 +131,7 @@ export class Lift {
     this.yaw = Math.atan2(ux, uz);
     this.camYaw = Math.atan2(-ux, -uz);              // cap de la caméra à pied dans le sens de la montée
     this.fwd = new THREE.Vector3(ux, 0, uz); this.r = T.gap / 2;   // sens du câble, rayon de la poulie
-    this.cons = []; this.exits = []; this.tags = []; this.spin = []; this.cables = []; this.pyl = []; this.wind = 0; this.brk = null;
+    this.details = []; this.cons = []; this.exits = []; this.tags = []; this.spin = []; this.cables = []; this.pyl = []; this.wind = 0; this.brk = null;
     this.screen = new THREE.MeshStandardMaterial({ color: 0x0b0e13, emissive: 0x2f6fb8, emissiveIntensity: 0.2, roughness: 0.3 });
     this.own.push(this.screen);
     this.flat = hang || k === "surface";           // véhicules suspendus : toujours à la verticale
@@ -164,7 +178,7 @@ export class Lift {
     /* câbles, rails, tapis */
     const shifted = (s) => line.map((p) => p.clone().addScaledVector(this.perp, s));
     const tube = (pts, r, m = M.cable, keep = false) => {
-      const o = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.min(400, pts.length * 2), r, 4), m);
+      const o = new THREE.Mesh(cableGeo(pts, r), m);
       o.castShadow = true; this.own.push(o.geometry); this.group.add(o); if (keep) this.cables.push({ mesh: o, pts, r, m });
     };
     if (k === "belt") { const r = ribbon(line, this.perp, 0.7, M.dark); this.own.push(r.geometry); this.group.add(r); }
@@ -182,15 +196,20 @@ export class Lift {
     }
 
     /* pylônes */
-    for (const top of tops) {
+    for (const [ti, top] of tops.entries()) {
+      const at0 = (ti + 1) * (hang ? seg : 8), mid = line[at0];
+      top.y = mid.y;                                        // le câble a pu être abaissé près des gares
+      const slope = (p) => (p ? (p.y - mid.y) / (Math.hypot(p.x - mid.x, p.z - mid.z) || 1) : 0), sb = slope(line[at0 - 1]), sf = slope(line[at0 + 1]);
+      const dy = (z) => (z < 0 ? -z * sb : z * sf);         // hauteur du câble de part et d'autre du sommet
       const g0 = h(top.x, top.z), H = top.y - g0, g = new THREE.Group();
       g.position.set(top.x, g0, top.z); g.rotation.y = this.yaw;
       if (k === "surface") {
         const mast = cyl(0.12, H, M.steel, 0, H / 2);
         mast.userData.lift = this; this.pick.push(mast);
-        g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.35, 0.5, M.steel, 0, H - 0.2));
-      } else if (T.s3) this.pylon3s(g, H);
-      else this.pylon(g, H);
+        g.add(mast, box(1.4, 0.6, 1.4, M.dark, 0, 0.3), box(T.gap + 1.6, 0.3, 0.5, M.steel, 0, H - 0.6));
+        for (const s of [-1, 1]) { const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set((s * T.gap) / 2, H - 0.25, 0); g.add(o, box(0.1, 0.4, 0.1, M.steel, (s * T.gap) / 2 - s * 0.16, H - 0.4)); this.spin.push({ o, a: "x", k: -s / 0.22 }); }
+      } else if (T.s3) this.pylon3s(g, H, dy);
+      else this.pylon(g, H, dy);
       g.rotation.order = "YXZ"; this.pyl.push(g);
       this.group.add(g);
     }
@@ -279,7 +298,7 @@ export class Lift {
 
 
   /* ---- Pylône : fût conique galvanisé avec échelle, plateforme à garde-corps, balanciers à 8 galets sous chaque câble ---- */
-  pylon(g, H) {
+  pylon(g, H, dy = () => 0) {
     const hw = this.T.gap / 2, pw = this.T.pw || 1, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1 }[this.T.model] || 1.5;
     const top = H, hm = Math.max(2.2, top - 0.75), S = 0xb7bec7, D = 0x474d57, G = 0x8c939d, parts = []; g.userData.H = H;
     const hv = Math.max(0.7, hw - half - 0.25), xa = hw - 0.28, r0 = 0.5 * pw, r1 = 0.32 * pw;
@@ -296,17 +315,20 @@ export class Lift {
     parts.push(gBox(2 * hv, 0.06, 1.3, 0, yd, 0, D));
     for (const z of [-0.65, 0.65]) { parts.push(gBox(2 * hv, 0.04, 0.04, 0, yd + 1.0, z, G), gBox(2 * hv, 0.04, 0.04, 0, yd + 0.5, z, G)); for (const x of [-hv, 0, hv]) parts.push(gBox(0.05, 1.0, 0.05, x, yd + 0.5, z, G)); }
     for (const s of [-1, 1]) {                            // balancier sous chaque câble : poutre à l'intérieur, flasque fine, supports de galets
-      parts.push(gBox(0.12, 0.12, 3.3, s * xa, yb - 0.04, 0, D), gBox(0.04, 0.34, 3.3, s * (hw - 0.19), top - 0.4, 0, D));
-      for (const z of [-1.5, -0.5, 0.5, 1.5]) parts.push(gBar([s * xa, yb - 0.05, z], [s * hw, top - 0.22, z], 0.04, D));
+      parts.push(gBox(0.12, 0.12, 3.3, s * xa, yb - 0.04, 0, D));
+      const P = (z, o) => [s * (hw - 0.19), top + o + dy(z), z];
+      parts.push(gBar(P(-1.65, -0.42), P(0, -0.42), 0.13, D), gBar(P(0, -0.42), P(1.65, -0.42), 0.13, D));        // longeron qui suit le câble
+      for (const z of [-1.2, -0.4, 0.4, 1.2]) parts.push(gBar(P(z - 0.2, -0.24), P(z + 0.2, -0.24), 0.09, 0xd8a013), gBar(P(z, -0.42), P(z, -0.24), 0.08, D), gCyl(0.07, 0.07, 0.07, s * (hw - 0.19), top - 0.3 + dy(z), z, 0x2a2e35, 8));   // balanciers 2 à 2
+      for (const z of [-1.5, -0.5, 0.5, 1.5]) parts.push(gBar([s * xa, yb - 0.05, z], P(z, -0.4), 0.05, D));
     }
     const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
     for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
-      const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * hw, top - 0.22, (i - 3.5) * 0.4); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
+      const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * hw, top - 0.22 + dy((i - 3.5) * 0.4), (i - 3.5) * 0.4); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
     }
   }
 
   /* ---- Pylône 3S : tour en treillis à 4 pieds ; tout reste entre les deux voies pour laisser passer les cabines ---- */
-  pylon3s(g, H) {
+  pylon3s(g, H, dy = () => 0) {
     const r = this.r, S = 0xb7bec7, D = 0x474d57, parts = [], n = Math.max(2, Math.round(H / 5)); g.userData.H = H;
     const wx = (y) => 3.4 - 2.1 * (y / H), wz = (y) => 3.0 - 1.9 * (y / H), Y = H - 0.6;
     const corner = (y, sx, sz) => [sx * wx(y), y, sz * wz(y)];
@@ -322,12 +344,12 @@ export class Lift {
     parts.push(gBox(2 * (r - 1.0), 0.6, 1.2, 0, H - 0.7, 0, S), gBox(3.6, 0.12, 3.2, 0, H - 0.2, 0, D));          // traverse et passerelle
     for (const x of [-1.8, 1.8]) parts.push(gBox(0.08, 0.08, 3.2, x, H + 0.9, 0, S), gBox(0.08, 1.1, 0.08, x, H + 0.35, -1.55, S), gBox(0.08, 1.1, 0.08, x, H + 0.35, 1.55, S));
     for (const s of [-1, 1]) {                            // sabots sous les porteurs, train de galets sous le tracteur
-      parts.push(gBox(0.2, 0.3, 7, s * r, H - 0.45, 0, D));
+      for (const [a, b] of [[-3.5, 0], [0, 3.5]]) parts.push(gBar([s * (r - 0.14), H - 0.5 + dy(a), a], [s * (r - 0.14), H - 0.5 + dy(b), b], 0.2, D));
       for (const z of [-2.2, 0, 2.2]) parts.push(gBar([s * (r - 1.0), H - 0.7, z * 0.2], [s * r, H - 0.45, z], 0.14, D));
-      for (const d of [-0.55, 0.55]) { parts.push(gBox(0.16, 0.14, 5.6, s * r + d, H + 0.09, 0, S)); for (const z of [-2.4, 0, 2.4]) parts.push(gBox(Math.abs(d), 0.12, 0.2, s * r + d / 2, H - 0.3, z, D), gBox(0.1, 0.4, 0.2, s * r + d, H - 0.1, z, D)); }
+      for (const d of [-0.55, 0.55]) { for (const [a, b] of [[-2.8, 0], [0, 2.8]]) parts.push(gBar([s * r + d, H + 0.09 + dy(a), a], [s * r + d, H + 0.09 + dy(b), b], 0.15, S)); for (const z of [-2.4, 0, 2.4]) parts.push(gBox(Math.abs(d), 0.12, 0.2, s * r + d / 2, H - 0.3 + dy(z), z, D), gBox(0.1, 0.4, 0.2, s * r + d, H - 0.1 + dy(z), z, D)); }
     }
     const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
-    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) { const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * r, H - 0.22, (i - 3.5) * 0.55); g.add(o); this.spin.push({ o, a: "x", k: -s / 0.22 }); }
+    for (const s of [-1, 1]) for (let i = 0; i < 8; i++) { const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * r, H - 0.22 + dy((i - 3.5) * 0.55), (i - 3.5) * 0.55); g.add(o); this.spin.push({ o, a: "x", k: -s / 0.22 }); }
   }
 
   /* ---- Renommage : réécrit l'étiquette des gares et l'enseigne du hangar ---- */
@@ -363,9 +385,8 @@ export class Lift {
     const n = new THREE.Group(); n.scale.set(sc, hl / 4.3, sc); n.position.z = -end * z0 * sc; n.rotation.y = end < 0 ? Math.PI : 0;
     const P = R0 + (half + 0.9) / sc, Z = deb ? 6.7 : 4.2, own = (o) => { o.userData.lift = this; this.pick.push(o); return o; };
     n.add(own(pmesh(set, deb ? "GareDebrayable_Quai" : "GareFixe_Quai", PM.concrete)));
-    n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.2, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.02, 0));        // toit au-dessus du câble
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, 5, 0.3, PM.steel, sx * P, 2.5, sz * (Z - 0.4))));
-    const pul = pmesh(set, deb ? "Poulie_Debrayable" : "Poulie_Principale", PM.steel, true); n.add(pul); this.spin.push({ o: pul, a: "y", k: 1 / r });
+    n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.95, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.77, 0));        // toit au-dessus du câble
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, 5.75, 0.3, PM.steel, sx * P, 2.87, sz * (Z - 0.4))));
     if (deb) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
       const o = pmesh(set, nm, PM.rubber, true); o.position.x = (nm.includes("_L_") ? -1 : 1) * R0; n.add(o);     // pneus sous les pinces : leur vitesse = celle du véhicule en gare
       this.spin.push({ o, a: "x", k: 0.16 / (0.24 * sc) });
@@ -373,7 +394,55 @@ export class Lift {
       for (const nm of ["Poulie_Renvoi_L", "Poulie_Renvoi_R"]) { const o = pmesh(set, nm, PM.steel, true); o.position.x = (nm.endsWith("L") ? -1 : 1) * R0; n.add(o); this.spin.push({ o, a: "y", k: 1 / (0.45 * sc) }); }
       const cab = pmesh(set, "GareFixe_CabaneOperateur", PM.red); cab.position.x = -(P + 1.2) + 2.1; n.add(own(cab)); n.add(pmesh(set, "Tapis_Embarquement", PM.dark));
     }
+    this.mechanism(n, { deb, end, R0, z0, P, Z, sc });
     g.add(n);
+  }
+
+  /* ---- Mécanique visible à pied sous le toit : moteur et frein (gare haute), vérins de tension (gare basse),
+     rayons de la poulie, transmission des pneus et galets de compression. Affichée seulement de près. ---- */
+  mechanism(n, { deb, end, R0, z0, P, Z, sc }) {
+    const d = new THREE.Group(), parts = [], r = this.r, D = 0x474d57, S = 0xb7bec7, Y = 0xe0a81c, B = 0x2563a8, C = 0xe8edf2, Rd = 0xc8323b;
+    const cylZ = (rad, len, x, y, z, col) => { const g = new THREE.CylinderGeometry(rad, rad, len, 14); g.rotateX(Math.PI / 2); g.translate(x, y, z); return { g, col }; };
+    const spinner = (geoParts, x, y, z, axis, k) => { const o = new THREE.Mesh(mergeParts(geoParts), MECH); o.position.set(x, y, z); d.add(o); this.own.push(o.geometry); this.spin.push({ o, a: axis, k }); return o; };
+    for (const x of [-0.75, 0.75]) parts.push(gBox(0.2, 0.22, 2 * Z - 0.4, x, 5.6, 0, D));                 // poutres porteuses
+    for (const z of [-Z + 0.6, 0, z0, Z - 0.4]) parts.push(gBox(2 * P, 0.16, 0.16, 0, 5.64, z, D));
+    parts.push(gCyl(0.16, 0.16, 1.3, 0, 4.9, z0, C));                                                        // arbre de la grande poulie
+    const rim = new THREE.TorusGeometry(R0 - 0.1, 0.11, 8, 40); rim.rotateX(Math.PI / 2);          // grande poulie : jante + rayons, on voit à travers
+    const spokes = [{ g: rim, col: S }]; for (let i = 0; i < 6; i++) { const g = new THREE.BoxGeometry(0.13, 0.1, R0 * 2 - 0.3); g.rotateY((i * Math.PI) / 6); spokes.push({ g, col: i % 3 === 0 ? Y : S }); }
+    spokes.push(gCyl(0.34, 0.34, 0.22, 0, 0, 0, D));
+    spinner(spokes, 0, 4.32, z0, "y", 1 / r);
+    if (end > 0) {                                        // gare motrice : réducteur, moteur électrique, frein à disque
+      parts.push(gBox(1.0, 0.62, 0.95, 0, 5.12, z0, B), gBox(1.12, 0.08, 1.07, 0, 5.45, z0, D));
+      parts.push(cylZ(0.11, 0.7, 0, 5.12, z0 - 0.8, C), cylZ(0.4, 1.1, 0, 5.12, z0 - 1.9, Y));
+      for (let i = 0; i < 6; i++) parts.push(cylZ(0.44, 0.05, 0, 5.12, z0 - 2.35 + i * 0.18, D));
+      parts.push(gBox(0.95, 0.1, 2.6, 0, 4.66, z0 - 1.5, D), gBox(0.18, 0.3, 0.24, 0.42, 5.12, z0 - 0.82, Rd), gBox(0.3, 0.22, 0.5, 0.45, 4.6, z0 + R0 - 0.2, Rd));
+      spinner([cylZ(0.42, 0.07, 0, 0, 0, C), gBox(0.1, 0.7, 0.09, 0, 0, 0, D), gBox(0.7, 0.1, 0.09, 0, 0, 0, D)], 0, 5.12, z0 - 0.82, "z", 14 / r);
+    } else {                                              // gare retour-tension : chariot tiré par deux vérins
+      parts.push(gBox(1.7, 0.3, 0.9, 0, 5.05, z0, B));
+      for (const x of [-0.55, 0.55]) parts.push(cylZ(0.16, 1.7, x, 5.05, z0 - 2.9, Y), cylZ(0.075, 1.7, x, 5.05, z0 - 1.25, C), gBox(0.4, 0.45, 0.25, x, 5.15, z0 - 3.8, D));
+      parts.push(gBox(0.55, 0.45, 0.35, 0, 5.2, z0 - 3.4, Rd), gBar([0.2, 5.2, z0 - 3.4], [0.55, 5.05, z0 - 2.9], 0.06, D), gBar([-0.2, 5.2, z0 - 3.4], [-0.55, 5.05, z0 - 2.9], 0.06, D));
+    }
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {                       // galets de compression à l'entrée de la gare
+        const z = -Z + 0.5 + i * 0.55;
+        spinner([{ g: sheaveGeo().clone(), col: 0x2a2e35 }], s * R0, 4.3 + 0.27, z, "x", (s * sc) / 0.22);
+        parts.push(gBar([s * (R0 - 0.2), 4.57, z], [s * 0.75, 5.55, z], 0.07, D));
+      }
+      parts.push(gBox(0.08, 0.14, 2.3, s * (R0 - 0.18), 4.57, -Z + 1.32, D));
+      if (deb) {                                          // transmission : une poulie par pneu, reliées par des courroies
+        const zs = PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu") && x.includes("_L_")).map((x) => part("deb", x).c.z);
+        zs.forEach((z, i) => {
+          spinner([{ g: new THREE.CylinderGeometry(0.19, 0.19, 0.09, 14).rotateZ(Math.PI / 2), col: C }, gBox(0.11, 0.3, 0.05, 0, 0, 0, D)], s * (R0 - 0.2), 4.95, z, "x", 0.8 / sc);
+          parts.push(gBar([s * (R0 - 0.2), 4.95, z], [s * R0, 4.36, z], 0.07, D), gBar([s * (R0 - 0.2), 4.95, z], [s * 0.75, 5.55, z], 0.08, S));
+          if (i) for (const o of [-0.19, 0.19]) parts.push(gBar([s * (R0 - 0.2), 4.95 + o, zs[i - 1]], [s * (R0 - 0.2), 4.95 + o, z], 0.035, 0x15171c));
+        });
+      }
+    }
+    parts.push(gBox(0.5, 1.5, 0.9, -P + 0.1, 0.75 + 0.4, Z - 1.3, 0xdfe4ea), gBox(0.04, 0.12, 0.12, -P + 0.37, 1.6, Z - 1.5, 0x1fa64a), gBox(0.04, 0.12, 0.12, -P + 0.37, 1.6, Z - 1.2, Rd));   // armoire électrique
+    for (const x of [P - 0.28, P + 0.02]) parts.push(gBox(0.05, 5.6, 0.05, x, 2.8, Z - 0.75, S));
+    for (let y = 0.6; y < 5.5; y += 0.35) parts.push(gBox(0.3, 0.035, 0.035, P - 0.13, y, Z - 0.75, S));      // échelle d'accès
+    for (const x of [-1.3, 1.3]) { const lamp = new THREE.Mesh(BOXG, LAMP); lamp.scale.set(0.14, 0.05, 2 * Z - 2); lamp.position.set(x, 5.68, 0); d.add(lamp); }   // réglettes sous le toit
+    const m = new THREE.Mesh(mergeParts(parts), MECH); this.own.push(m.geometry); d.add(m); n.add(d); this.details.push(d);
   }
 
   /* ---- Hangar : télésièges débrayables et cabines se rangent petit à petit (rail de garage), puis ressortent ---- */
@@ -584,6 +653,7 @@ export class Lift {
   }
 
   update(dt, time) {
+    if (lifthooks.eye) { const e = lifthooks.eye, lim = 120 * 120; this.details.forEach((d, i) => { const p = i ? this.B : this.A; d.visible = (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < lim && e.y - this.h(p.x, p.z) < 60; }); }
     if (this.brk) this.brkStep(dt); else this.passTick();
     const { T, L } = this, k = T.kind, target = this.running && !this.emergency ? this.speedPct / 100 : 0;
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
@@ -635,7 +705,7 @@ export class Lift {
       const a = Math.min(1, Math.max(0, (this.wind - 0.35) / 0.65));
       if (a > 0 || this._pyS) this.pyl.forEach((g, i) => {
         if (!g.userData.H) return; const ph = i * 1.7;
-        g.rotation.x = a * 0.04 * (Math.sin(time * 1.1 + ph) + 0.4 * Math.sin(time * 2.3 + ph * 2));
+        g.rotation.x = a * 0.008 * (Math.sin(time * 1.1 + ph) + 0.4 * Math.sin(time * 2.3 + ph * 2));
         g.rotation.z = a * 0.008 * Math.sin(time * 1.7 + ph * 1.3);
       });
       this._pyS = a > 0;
@@ -707,7 +777,7 @@ export class Lift {
         const gy = this.h(P[j].x, P[j].z) + 0.25; if (P[j].y <= gy + 0.01) continue;
         c.vy[j] -= 9.8 * 1.2 * dt; P[j].y = Math.max(gy, P[j].y + c.vy[j] * dt); moving = true;
       }
-      c.mesh.geometry.dispose(); c.mesh.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(P), Math.min(400, P.length * 2), c.c.r, 4);
+      c.mesh.geometry.dispose(); c.mesh.geometry = cableGeo(P, c.c.r);
     }
     if (!moving && b.t > 1) b.settled = true;
   }
