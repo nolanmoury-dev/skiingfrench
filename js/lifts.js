@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { makeModel, EYE } from "./models.js";
+import { makeModel, EYE, PAINT } from "./models.js";
 import { PARTS } from "./parts.js";
 
 /* Types de remontées (vitesses en m/s, longueurs en m) */
@@ -9,6 +9,7 @@ export const TYPES = {
   ts4:   { code: "TS4",   label: "Télésiège fixe 4 places",         kind: "chair", model: "ts4", detach: false, speed: 2.5, gap: 4.8, spacing: 20, span: 54, pw: 1.0, min: 150, max: 1000 },
   tsd4:  { code: "TSD4",  label: "Télésiège débrayable 4 places",   kind: "chair", model: "ts4", detach: true,  speed: 5.0, gap: 4.8, spacing: 22, span: 48, pw: 1.05, min: 200, max: 1200 },
   tsd6:  { code: "TSD6",  label: "Télésiège débrayable 6 places",   kind: "chair", model: "ts6", detach: true,  speed: 5.5, gap: 5.8, spacing: 26, span: 40, pw: 1.2, min: 250, max: 1400, sw: 13.5 },
+  tmx:   { code: "TMX",   label: "Télémix (sièges + cabines)",     kind: "chair", model: "ts6", mix: true, detach: true, speed: 5.5, gap: 5.8, spacing: 26, span: 36, pw: 1.25, min: 250, max: 1400, sw: 13.5 },
   tc:    { code: "TC",    label: "Télécabine",            kind: "cabin",   model: "cabin", detach: true, speed: 6.0, gap: 5.0, spacing: 30, span: 36, pw: 1.25, min: 250, max: 1300 },
   s3:    { code: "3S",    label: "Télécabine 3S (32 places)", kind: "cabin", model: "cabin3s", detach: true, s3: true, speed: 8.0, gap: 8.0, spacing: 80, span: 170, pw: 2.2, min: 400, max: 1700, sw: 17 },
   tph:   { code: "TPH",   label: "Téléphérique",          kind: "tram",    detach: false, speed: 9.0, gap: 5.6,              span: 44, pw: 1.4, min: 250, max: 1300 },
@@ -276,16 +277,16 @@ export class Lift {
     }
 
     /* véhicules (avec leurs pièces animées) */
-    const add = () => {
-      const g = T.model ? makeModel(T.model) : TPL[k].clone(); this.group.add(g);
-      const o = { g, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [] };
+    const add = (cab = false) => {
+      const g = T.model ? makeModel(cab ? "cabin" : T.model) : TPL[k].clone(); this.group.add(g);
+      const o = { g, cab, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [] };
       g.traverse((c) => { if (c.userData.jaw) o.jaws.push(c); if (c.userData.bar) o.bars.push(c); if (c.userData.door) o.doors.push(c); if (c.userData.leaf) o.leaves.push(c); });
       return o;
     };
     if (k === "tram" || k === "funi") this.veh = [add(), add()];
     else {
       const loop = this.loopLen, N = Math.max(2, Math.floor(loop / (T.spacing * (lifthooks.spread || 1))));
-      for (let i = 0; i < N; i++) { const o = add(); o.u = (i * loop) / N; this.veh.push(o); }
+      for (let i = 0; i < N; i++) { const o = add(T.mix && i % 4 === 3); o.u = (i * loop) / N; this.veh.push(o); }
     }
 
     /* repères blancs sur le câble : ils montrent la vitesse du câble pendant que les véhicules débrayent */
@@ -361,6 +362,19 @@ export class Lift {
   drawHangarSign() {
     const { c, tex } = this._hsign; c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
     c.fillStyle = "#fff"; c.textAlign = "center"; c.textBaseline = "middle"; const t = "HANGAR " + this.name; this.fitText(c, t, 364, 34); c.fillText(t, 192, 34); tex.needsUpdate = true;
+  }
+  /* couleur des cabines / sièges de cette remontée seulement (null = couleur d'origine) */
+  get canPaint() { return ["chair", "cabin", "tram", "funi"].includes(this.T.kind); }
+  setColor(hex) {
+    if (!this.canPaint) return;
+    this.color = hex || null;
+    if (hex && !this._paint) { this._paint = new THREE.MeshStandardMaterial({ roughness: 0.45 }); this.own.push(this._paint); }
+    if (hex) this._paint.color.set(hex);
+    for (const o of this.veh) o.g.traverse((c) => {
+      if (!c.isMesh) return; const base = c.userData.base || c.material;
+      if (!PAINT.includes(base) && base !== M.red) return;
+      c.userData.base = base; c.material = hex ? this._paint : base;
+    });
   }
   setName(n) { n = String(n || "").trim().slice(0, 24); if (!n) return; this.name = n; this.custom = true; if (this._lab) this.drawLabel(); if (this._hsign) this.drawHangarSign(); }
 
@@ -449,7 +463,7 @@ export class Lift {
   buildHangar() {
     const T = this.T, k = T.kind, N = this.veh.length, half = { ts2: 0.6, ts4: 1.15, ts6: 1.7, cabin: 1.1, cabin3s: 1.7 }[T.model] || 1.2;
     const R = 2.2, sf = 11, X0 = this.r, w = T.sw || 12;                    // rayon des virages, rail de raccordement, ligne de descente
-    const rowSp = half * 2 + 0.9, zsp = T.s3 ? 5.2 : k === "cabin" ? 3.2 : 1.15;
+    const rowSp = half * 2 + 0.9, zsp = T.s3 ? 5.2 : k === "cabin" || T.mix ? 3.2 : 1.15;
     const xr0 = Math.max(w / 2 + 2.4, X0 + 2 * R + 0.6), C = Math.floor(30 / zsp) + 1, rows = Math.ceil(N / C);
     const zFar = sf - R - 0.6 - (C - 1) * zsp;
     const p0 = this.line[0], p1 = this.at(new THREE.Vector3(), Math.min(30, this.L * 0.5), 0);
@@ -590,7 +604,7 @@ export class Lift {
   }
 
   /* ---- Piéton : embarquement, position à bord, arrivée ---- */
-  boardAt(px, pz) {
+  boardAt(px, pz, cabOnly = false) {
     const A = this.A, k = this.T.kind;
     if (Math.hypot(px - A.x, pz - A.z) > 16) return { why: "Place-toi dans la gare de départ." };
     if (!this.running || this.emergency) return { why: "La remontée est à l'arrêt : démarre-la depuis le pupitre de commande (E)." };
@@ -601,17 +615,17 @@ export class Lift {
     const lp = this.loopLen;
     let best = null, bd = 99;
     for (const o of this.veh) {                        // véhicule le plus proche du sommet du demi-tour de départ
-      if (o.st && o.st !== "line") continue;
+      if ((o.st && o.st !== "line") || (cabOnly && !o.cab)) continue;
       const dl = k === "belt" ? o.u : ((o.u - this.uBottom + lp + 8) % lp) - 8;
       if (dl >= -8 && dl <= 14 && Math.abs(dl) < bd) { bd = Math.abs(dl); best = o; }
     }
-    return best ? { o: best } : { why: this.hall && this.counts().hall ? "Les véhicules sont au hangar : sors-les depuis le pupitre (E)." : "Attends le prochain véhicule." };
+    return best ? { o: best } : { why: this.hall && this.counts().hall ? "Les véhicules sont au hangar : sors-les depuis le pupitre (E)." : cabOnly ? "Attends la prochaine cabine (ou enfile tes skis pour un siège)." : "Attends le prochain véhicule." };
   }
   rideEye(o, out) {
     const k = this.T.kind;
     if (k === "surface") { out.copy(o.g.position); out.y = this.h(out.x, out.z) + 1.7; return out; }
     if (k === "belt") { out.copy(o.g.position); out.y += 1.65; return out; }
-    const r = this.T.model ? EYE[this.T.model] : RIDE[k];
+    const r = this.T.model ? EYE[o.cab ? "cabin" : this.T.model] : RIDE[k];
     return out.set(r[0], r[1], r[2]).applyQuaternion(o.g.quaternion).add(o.g.position);
   }
   arrived(o) {
@@ -781,6 +795,6 @@ export class Lift {
     }
     if (!moving && b.t > 1) b.settled = true;
   }
-  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}), ...(this.closed ? { cl: 1 } : {}) }; }
+  toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}), ...(this.closed ? { cl: 1 } : {}), ...(this.color ? { col: this.color } : {}) }; }
   dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
