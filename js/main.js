@@ -1,4 +1,3 @@
-
 import { Fleet, makeBuilding, isBuilding, BUILDINGS } from "./fleet.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -94,8 +93,8 @@ const newSeed = () => Math.floor(Math.random() * 1e6);
 /* ---------- Scène ---------- */
 const canvas = $("scene");
 const TOUCH = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !TOUCH });
-renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 if (TOUCH) document.body.classList.add("is-touch");
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
@@ -202,7 +201,7 @@ function buildWorld(seed) {
   terrain.receiveShadow = true;
   scene.add(terrain);
 
-  trees = new THREE.InstancedMesh(treeGeo, treeMat, 2600);
+  trees = new THREE.InstancedMesh(treeGeo, treeMat, 4600);
   trees.castShadow = true;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   treePts = []; felled = new Set();
@@ -220,6 +219,8 @@ function buildWorld(seed) {
     trees.setMatrixAt(treePts.length, m);
     treePts.push([x, z, k]);
   }
+  baseTrees = treePts.length;
+  for (const [x, z, k] of planted) { m.compose(p.set(x, height(x, z), z), q, s.set(k, k, k)); trees.setMatrixAt(treePts.length, m); treePts.push([x, z, k]); }
   trees.count = treePts.length;
   scene.add(trees); treeM0 = trees.instanceMatrix.array.slice();
   roadGroup = road.build(height); scene.add(roadGroup);
@@ -254,7 +255,7 @@ function renderMap(ctx, W, v, o = {}) {
   const S = (W / SIZE) * v.zoom, px = (k) => k / S;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, W); ctx.setTransform(S, 0, 0, S, W / 2 - v.cx * S, W / 2 - v.cz * S);
   ctx.imageSmoothingEnabled = true; ctx.drawImage(mapBase, -SIZE / 2, -SIZE / 2, SIZE, SIZE);
-  ctx.fillStyle = "rgba(31,74,71,.7)"; for (const [x, z] of treePts) ctx.fillRect(x - px(1), z - px(1), px(2), px(2));
+  ctx.fillStyle = "rgba(31,74,71,.7)"; treePts.forEach(([x, z], i) => { if (!trees || trees.instanceMatrix.array[i * 16]) ctx.fillRect(x - px(1), z - px(1), px(2), px(2)); });
   ctx.lineJoin = ctx.lineCap = "round";
   if (road) { ctx.strokeStyle = "#2c3038"; ctx.lineWidth = px(7); ctx.beginPath(); road.pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.z) : ctx.moveTo(q.x, q.z))); ctx.stroke();
     ctx.strokeStyle = "#f3f1e2"; ctx.lineWidth = px(1); ctx.setLineDash([px(6), px(6)]); ctx.stroke(); ctx.setLineDash([]); }
@@ -586,17 +587,47 @@ function fellTrees(x, z, dx, dz) {
   let n = 0; treePts.forEach(([tx, tz], i) => { const rx = tx - x, rz = tz - z, along = rx * dx + rz * dz, side = Math.abs(rx * -dz + rz * dx); if ((Math.hypot(rx, rz) < 5 && along > -4) || (along > 0 && along < 18 && side < 4)) { felled.add(i); n++; } });
   if (n) { clearTrees(); fleet?.puff?.(x + dx * 8, height(x, z) + 1, z + dz * 8, 0, 2, 0, 12); }
 }
-function clearTrees() {                                  // sapins : à la bonne hauteur, enlevés sur les pistes et les plates-formes
+const segDist = (x, z, a, b) => { const sx = b.x - a.x, sz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / (sx * sx + sz * sz || 1))); return Math.hypot(x - a.x - sx * t, z - a.z - sz * t); };
+let baseTrees = 0, planted = [], cut = new Set();      // sapins plantés / rasés avec l'app Montagne
+function treeBlocked(x, z) {                              // pas de sapin sur les pistes, sous les câbles, autour des gares et des bâtiments
+  if (road && road.near(x, z).d < 10) return true;
+  for (const p of pads) {
+    if (p.road) continue;
+    if (p.pts) { if ((x - p.x) ** 2 + (z - p.z) ** 2 > p.R2) continue; for (let i = 0; i < p.pts.length - 1; i++) if (segDist(x, z, p.pts[i], p.pts[i + 1]) < p.hw + 4) return true; }
+    else { const dx = x - p.x, dz = z - p.z; if (Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3) return true; }
+  }
+  for (const l of lifts) if (segDist(x, z, l.A, l.B) < (l.T.s3 ? 13 : 9.5) || Math.hypot(x - l.A.x, z - l.A.z) < 17 || Math.hypot(x - l.B.x, z - l.B.z) < 17) return true;
+  return false;
+}
+function clearTrees() {                                  // sapins : à la bonne hauteur, ou retirés si la place est prise
   if (!trees || bulk) return;
   const arr = trees.instanceMatrix.array;
-  const pts = pistes.flatMap((p) => p.path);
   treePts.forEach(([x, z, k], i) => {
     _tm.compose(_tp.set(x, height(x, z), z), _tq, _ts.set(k, k, k)); _tm.toArray(arr, i * 16);
-    const onPad = pads.some((p) => { if (p.pts) return false; const dx = x - p.x, dz = z - p.z; return Math.abs(dx * p.c - dz * p.s) < p.hw + 3 && Math.abs(dx * p.s + dz * p.c) < p.hd + 3; });
-    if (felled.has(i) || onPad || (road && road.near(x, z).d < 10) || pts.some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 110)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
+    if (felled.has(i) || cut.has(i) || treeBlocked(x, z)) { arr.fill(0, i * 16, i * 16 + 16); arr[i * 16 + 15] = 1; }
   });
-  trees.instanceMatrix.needsUpdate = true;
+  trees.instanceMatrix.needsUpdate = true; trees.boundingSphere = null;
 }
+function refreshTrees() { treePts.length = baseTrees; for (const t of planted) treePts.push(t); trees.count = treePts.length; clearTrees(); }
+function editTrees(tool, x, z, R) {                       // renvoie true si quelque chose a changé
+  let changed = false;
+  if (tool === "cut") {
+    for (let i = 0; i < baseTrees; i++) if (!cut.has(i) && Math.hypot(treePts[i][0] - x, treePts[i][1] - z) < R) { cut.add(i); changed = true; }
+    const keep = planted.filter((t) => Math.hypot(t[0] - x, t[1] - z) >= R); if (keep.length !== planted.length) { planted = keep; changed = true; }
+  } else {
+    const arr = trees.instanceMatrix.array, near = treePts.filter((t, i) => arr[i * 16] && Math.hypot(t[0] - x, t[1] - z) < R + 6);
+    for (let n = 0, added = 0; n < 40 && added < Math.ceil(R / 18) && planted.length < 2000; n++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (Math.abs(px) > LIM || Math.abs(pz) > LIM || treeBlocked(px, pz) || near.some((t) => Math.hypot(t[0] - px, t[1] - pz) < 5)) continue;
+      const t = [Math.round(px * 10) / 10, Math.round(pz * 10) / 10, Math.round((0.7 + Math.random() * 0.8) * 100) / 100];
+      planted.push(t); near.push(t); added++; changed = true;
+    }
+  }
+  if (changed) refreshTrees();
+  return changed;
+}
+const treeState = () => ({ p: planted.slice(), c: [...cut] });
+function setTreeState(s, redraw = true) { planted = (s?.p || []).slice(); cut = new Set(s?.c || []); if (redraw) refreshTrees(); }
 function addPiste(lv, pts) {
   const n = ++pcount[lv]; let p = new Piste(nextPiste, lv, pts, height, n);
   const pad = height.corridor(p.path, 9, 12);                    // la piste aplanit le terrain sous elle (lissée en long, plate en travers)
@@ -769,9 +800,9 @@ function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0, nm = "") {
   const dim = T0.s3 ? [12, 15] : T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
   const pads0 = [a, b].map((p) => height.level(p.x, p.z, yaw0, dim[0], dim[1], undefined, 16));
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
-  l.pads = pads0; clearTrees(); l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); if (nm) l.setName(nm); scene.add(l.group); lifts.push(l);
+  l.pads = pads0; l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); if (nm) l.setName(nm); scene.add(l.group); lifts.push(l);
   if (bd > 0) startWork(l, bd);
-  markPlan(); return l;
+  clearTrees(); markPlan(); return l;
 }
 /* Chantier : 1 h à 1 jour de jeu selon le type et la longueur ; les camions de l'entrepôt restent sur place tout ce temps */
 const nowMin = () => gameDay * 1440 + gameMin;
@@ -1049,7 +1080,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, mt: mont.toJSON(), map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, tr: treeState(), mt: mont.toJSON(), map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1193,7 +1224,7 @@ function startGame(data, kind) {
   worldSeed = data?.seed ?? (mapName === "2a" ? SEED_2A : newSeed());
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
   season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
-  mont.stop(); mont.load(data?.mt);
+  mont.stop(); mont.load(data?.mt); setTreeState(data?.tr, false);
   buildWorld(worldSeed); clearLifts(); (courses || []).slice().forEach((c) => removeCourse(c, false)); clearPistes(); clearEq(); skiers?.clear(); aval?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
   Object.assign(bank, { money: 250000, today: {}, hist: [], log: [], assets: 0, price: 45, goals: [], xp: 0, lv: 1 }, data?.bank || {}); if (!data && mapName === "2a") bank.money = 5000000; else if (!data && sandbox) { bank.money = 5000000; toast("🧪 Bac à sable : ouvre la tablette (,) → Bac à sable pour tout contrôler."); } else if (!data) { if (!settings.tutoDone) setTimeout(() => { tutoGift = tutoGroom = false; tuto.start(); }, 900); else toast("🎯 Ouvre la tablette (,) → Objectifs pour tes défis."); } skiers.price = bank.price; $("fin-price").value = bank.price;
   gameMin = data?.min ?? 8 * 60; setSeason(season, true); seasonSince = data?.since ?? gameDay; clockUI(); refreshGestion();
@@ -1566,7 +1597,6 @@ function resize() {
 addEventListener("resize", resize);
 resize();
 /* ---------- App Montagne ---------- */
-const segDist = (x, z, a, b) => { const sx = b.x - a.x, sz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * sx + (z - a.z) * sz) / (sx * sx + sz * sz || 1))); return Math.hypot(x - a.x - sx * t, z - a.z - sz * t); };
 function freeAmount(x, z) {                               // 0 sous les constructions, 1 en pleine montagne
   let d = road.near(x, z).d - 20;
   for (const p of pads) {
@@ -1611,6 +1641,7 @@ function reliefRefresh(b) {                               // b = zone modifiée 
 }
 mont = new Montagne({
   SIZE, canvas, height, pick: rayGround, blocked: freeAmount, refresh: reliefRefresh, toast: (m) => toast(m),
+  trees: editTrees, treeState, setTreeState,
   start: () => { closeAll(); if (mode === "fps") exitFps(); setBull(false); endBuild(); endPbuild(); endEbuild(); select(null); },
   done: () => { buildMap(); markPlan(); },
 });
@@ -2050,3 +2081,4 @@ function showGate() {
   card.append(inp, err, go); ov.append(card); document.body.append(ov); setTimeout(() => inp.focus(), 100);
 }
 startDemo(); startIntro(); if (!intro) showGate();
+
