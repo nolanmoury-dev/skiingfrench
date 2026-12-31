@@ -163,9 +163,9 @@ function skyMaterial() {
 export class Graphics {
   constructor(renderer, scene, camera, sun) {
     const low = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-    const maxPR = Math.min(devicePixelRatio, low ? 1.25 : 1.75);
+    const maxPR = Math.min(devicePixelRatio, low ? 2 : 1.75), minPR = Math.min(devicePixelRatio, low ? 1.4 : 1);   // jamais sous minPR : sinon l'image devient pixelisée
     renderer.setPixelRatio(maxPR);
-    Object.assign(this, { low, maxPR, pr: maxPR, frames: 0, time: 0, frame: 0, shiny: new Set(), renderer, scene, camera, sun, t: 0, scan: 0, envKey: "", env: null, envT: 0, shadowHalf: 0 });
+    Object.assign(this, { low, maxPR, minPR, pr: maxPR, frames: 0, time: 0, frame: 0, shiny: new Set(), renderer, scene, camera, sun, t: 0, scan: 0, envKey: "", env: null, envT: 0, shadowHalf: 0 });
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92;
     renderer.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     if (low) { sun.shadow.mapSize.set(1024, 1024); renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; }
@@ -198,7 +198,7 @@ export class Graphics {
     this.frames++; this.time += dt; if (this.time < 1.5) return;
     const fps = this.frames / this.time; this.frames = 0; this.time = 0;
     let pr = this.pr;
-    if (fps < 30) pr = Math.max(0.7, pr - 0.15); else if (fps > 55) pr = Math.min(this.maxPR, pr + 0.05);
+    if (fps < 30) pr = Math.max(this.minPR, pr - 0.15); else if (fps > 55) pr = Math.min(this.maxPR, pr + 0.05);
     if (pr !== this.pr) { this.pr = pr; this.renderer.setPixelRatio(pr); }
   }
   update(dt, { skyColor, sunColor, night, storm, summer, focus, dist }) {
