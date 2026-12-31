@@ -800,7 +800,7 @@ $("fin-price").oninput = (e) => { bank.price = +e.target.value; skiers.price = b
 function addLift(key, a, b, run = false, sp = 100, sto = 0, bd = 0, nm = "") {
   counters[key] = (counters[key] || 0) + 1;
   const T0 = TYPES[key], ddx = b.x - a.x, ddz = b.z - a.z, LL = Math.hypot(ddx, ddz) || 1, yaw0 = Math.atan2(ddx / LL, ddz / LL);   // gares de départ et d'arrivée : le terrain est aplani dessous
-  const dim = T0.s3 ? [12, 15] : T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
+  const dim = T0.detach ? [T0.s3 ? 12 : (T0.sw || 12) / 2 + 3, Math.ceil(T0.gap * 2.7) + 2] : T0.kind === "funi" ? [8, 18] : T0.kind === "belt" ? [2.5, 4] : T0.kind === "surface" ? [4, 6] : [(T0.sw || 12) / 2 + 3, 10];
   const pads0 = [a, b].map((p) => height.level(p.x, p.z, yaw0, dim[0], dim[1], undefined, 16));
   const l = new Lift(nextId++, key, a, b, height, counters[key]);
   l.pads = pads0; l.onCrash = fellTrees; l.sfx = (n, g) => audio.sfx(n, g); l.running = run; l.speedPct = sp; if (sto) l.restoreStored(sto); if (nm) l.setName(nm); scene.add(l.group); lifts.push(l);
@@ -2122,3 +2122,4 @@ function showGate() {
   card.append(inp, err, go); ov.append(card); document.body.append(ov); setTimeout(() => inp.focus(), 100);
 }
 startDemo(); startIntro(); if (!intro) showGate();
+
