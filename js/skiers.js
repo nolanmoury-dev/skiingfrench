@@ -166,14 +166,19 @@ export function bodyGeo(jacket, seated, helmet, noSki) {
 }
 
 /* ---------- Capacités et gabarits des remontées ---------- */
-const SEATS = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6, tc: 8, tk: 1, tapis: 1, tph: 40, funi: 60 };
-const SEATX = { ts2: 0.58, ts4: 0.56, tsd4: 0.56, tsd6: 0.54 };               // écart entre deux places
-const CAP = { tk: 14, tapis: 8, ts2: 22, ts4: 30, tsd4: 40, tsd6: 50, tc: 55, tph: 45, funi: 45 };   // skieurs que la remontée « attire »
+const SEATS = { ts2: 2, ts4: 4, tsd4: 4, tsd6: 6, tmx: 6, s3: 32, tc: 8, tk: 1, tapis: 1, tph: 40, funi: 60 };
+const SEATX = { ts2: 0.58, ts4: 0.56, tsd4: 0.56, tsd6: 0.54, tmx: 0.54 };               // écart entre deux places
+const CAP = { tk: 14, tapis: 8, ts2: 22, ts4: 30, tsd4: 40, tsd6: 50, tmx: 55, s3: 80, tc: 55, tph: 45, funi: 45 };   // skieurs que la remontée « attire »
 const WEIGHT = [0.3, 0.35, 0.25, 0.1];                                         // part de chaque niveau parmi les clients
 const VMAX = [7, 10, 13, 16];
 // Horaires : arrivées de l'ouverture à (fermeture − 3 h) ; départs dans l'heure avant la fermeture ; tout le monde est parti 2 h 30 après
 const PASS = 45;                                                                // prix du forfait journée (€)
-const _a = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _o = { x: 0, z: 0, s: 0 };
+/* cabines : porte (demi-largeur), hauteur du plancher sous la pince, places debout (colonnes, écarts) */
+const CABS = { cabin: { door: 0.97, y: -3.06, cols: 2, dx: 0.75, dz: 0.4 }, cabin3s: { door: 1.56, y: -3.83, cols: 4, dx: 0.6, dz: 0.5 }, tram: { door: 1.43, y: -3.5, cols: 4, dx: 0.6, dz: 0.55 }, funi: { door: 1.53, y: 1.0, cols: 4, dx: 0.6, dz: 0.6 } };
+const cabOf = (l, o) => (o?.cab ? CABS.cabin : l.T.kind === "cabin" ? CABS[l.T.model] || CABS.cabin : CABS[l.T.kind] || null);
+const seatsOf = (l, o) => (o.cab ? 8 : SEATS[l.key] || 1);
+const sm = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const _d = new THREE.Vector3(), _a = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _o = { x: 0, z: 0, s: 0 };
 
 export class Skiers {
   constructor(scene, h, getLifts, getPistes) {
@@ -185,10 +190,10 @@ export class Skiers {
     this.sched = { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };     // horaires du domaine (modifiés depuis la tablette)
     this.geo = JACKETS.map((j, i) => {                                // silhouettes issues des modèles 3D : couleurs de veste, casque, skis et vélo variées
       const n = JACKETS.length, h = JACKETS[(i + 3) % n], k = { jacket: j, helmet: h, ski: SKI_COL[i % SKI_COL.length], pack: JACKETS[(i + 5) % n], frame: JACKETS[(i + 5) % n], fork: JACKETS[(i + 2) % n], rim: SKI_COL[(i + 3) % SKI_COL.length] };
-      return { stand: skierGeo("stand", k), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }) };
+      return { stand: skierGeo("stand", k), walk: skierGeo("stand", { ...k, noSki: true, carry: true }), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }) };
     });
   }
-  geoFor(s, seated) { const g = this.geo[s.ji]; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : g.stand; }
+  geoFor(s, seated) { const g = this.geo[s.ji]; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
   get openToday() { return !!this.sched.days[this.sched.day % 7]; }
   /* rupture d'une remontée : les passagers tombent et deviennent blessés au sol */
@@ -234,12 +239,12 @@ export class Skiers {
     for (let i = 0; i < 4; i++) { r -= a[i] * WEIGHT[i]; if (r <= 0) { skill = i; break; } }
     const cap = Math.ceil(this.tgt * (WEIGHT[skill] / tot)) + 1; if (!free && !at && counts[skill] >= cap) return false;
     const x = at ? at.x : rnd(-14, 14), z = at ? at.z : rnd(12, 30), ji = Math.floor(Math.random() * JACKETS.length);
-    const m = new THREE.Mesh(this.summer ? this.geo[ji].bike : this.geo[ji].stand, this.mat); m.scale.setScalar(rnd(0.92, 1.06)); m.frustumCulled = true;
+    const m = new THREE.Mesh(this.summer ? this.geo[ji].bike : this.geo[ji].stand, this.mat); m.scale.setScalar(rnd(0.92, 1.06)); m.frustumCulled = true; m.castShadow = true;
     this.group.add(m);
     const s = { m, ji, skill, x, z, y: this.h(x, z), yaw: rnd(0, 6.28), st: "choose", t: 0, v: 0, leaveAt: rnd(this.sched.close - 60, this.sched.close), seated: false, wait: 0, seatI: 0, off: 0, ph: rnd(0, 6.28), fq: rnd(0.25, 0.5) };
     this.list.push(s); this.revenue += this.price; this.onTicket?.(this.price, s); return true;
   }
-  pose(s, seated) { if (s.seated !== seated) { s.seated = seated; s.m.geometry = this.geoFor(s, seated); } }
+  pose(s, seated, walk = false) { if (s.seated !== seated || !!s.walk !== walk) { s.seated = seated; s.walk = walk; s.m.geometry = this.geoFor(s, seated); } }
   drop(s) { this.group.remove(s.m); }
 
   /* ---- Décisions ---- */
@@ -290,11 +295,68 @@ export class Skiers {
     return d;
   }
   seatPos(l, o, s, out) {                                     // position d'une place sur un véhicule
-    const k = l.T.kind;
-    if (k === "chair") { out.set((s.seatI - (s.seatN - 1) / 2) * (SEATX[l.key] || 0.55), -2.8, -0.2).applyQuaternion(o.g.quaternion).add(o.g.position); }
-    else if (k === "cabin" || k === "tram" || k === "funi") out.copy(o.g.position);
+    const k = l.T.kind, c = cabOf(l, o);
+    if (c) {                                                   // debout sur le plancher de la cabine
+      const rows = Math.ceil((s.seatN || 1) / c.cols), col = s.seatI % c.cols, row = Math.floor(s.seatI / c.cols);
+      out.set((col - (c.cols - 1) / 2) * c.dx, c.y, (row - (rows - 1) / 2) * c.dz).applyQuaternion(o.g.quaternion).add(o.g.position);
+    } else if (k === "chair") out.set((s.seatI - (s.seatN - 1) / 2) * (SEATX[l.key] || 0.55), -2.8, -0.2).applyQuaternion(o.g.quaternion).add(o.g.position);
     else { out.copy(o.g.position); out.y = k === "belt" ? o.g.position.y : this.h(out.x, out.z); }
     return out;
+  }
+  doorPos(c, o, side, out) {                                  // devant la porte, sur le quai
+    out.set(side * (c.door + 0.5), 0, 0).applyQuaternion(o.g.quaternion).add(o.g.position); out.y = this.h(out.x, out.z); return out;
+  }
+  nearSide(c, o, x, z) {                                      // porte du côté le plus proche
+    const a = this.doorPos(c, o, 1, _d), da = Math.hypot(a.x - x, a.z - z), b = this.doorPos(c, o, -1, _d);
+    return da <= Math.hypot(b.x - x, b.z - z) ? 1 : -1;
+  }
+  face(s, x, z, dt) { if (Math.hypot(x - s.x, z - s.z) > 0.02) s.yaw += wrapA(Math.atan2(x - s.x, z - s.z) - s.yaw) * Math.min(1, dt * 10); }
+  step(s, x, y, z, dt) { this.face(s, x, z, dt); s.x = x; s.y = y; s.z = z; }
+
+  /* entrée : marche jusqu'à la porte puis entre (cabine), ou se place devant le siège qui arrive puis s'assoit */
+  boarding(s, dt) {
+    const l = s.lift, o = s.veh, c = cabOf(l, o), surface = l.T.kind !== "chair" && !c;
+    s.t += dt / (c ? 1.9 : surface ? 1 : 1.5);
+    this.seatPos(l, o, s, _a);
+    if (surface) { const e = sm(s.t); this.pose(s, false); this.step(s, lerp(s.sx, _a.x, e), lerp(s.sy, _a.y, e), lerp(s.sz, _a.z, e), dt); }
+    else if (c) {
+      this.pose(s, false, true);
+      s.side ||= this.nearSide(c, o, s.sx, s.sz);
+      const d = this.doorPos(c, o, s.side, _d);
+      if (s.t < 0.6) { const e = sm(s.t / 0.6); this.step(s, lerp(s.sx, d.x, e), lerp(s.sy, d.y, e), lerp(s.sz, d.z, e), dt); }
+      else { const e = sm((s.t - 0.6) / 0.4); this.step(s, lerp(d.x, _a.x, e), lerp(d.y, _a.y, e), lerp(d.z, _a.z, e), dt); }
+    } else {
+      const gy = this.h(_a.x, _a.z);
+      if (s.t < 0.65) { const e = sm(s.t / 0.65); this.pose(s, false); this.step(s, lerp(s.sx, _a.x, e), lerp(s.sy, gy, e), lerp(s.sz, _a.z, e), dt); }
+      else { const e = sm((s.t - 0.65) / 0.35); this.pose(s, true); s.x = _a.x; s.z = _a.z; s.y = lerp(gy, _a.y, e); }
+    }
+    if (s.t >= 1) { s.st = "ride"; s.side = 0; }
+  }
+
+  /* sortie : sort par la porte puis marche (cabine), ou se lève du siège puis glisse hors de la gare */
+  exiting(s, dt) {
+    const l = s.lift, o = s.veh;
+    s.t += dt;
+    if (s.t < 0) { if (l && o) { this.seatPos(l, o, s, _a); s.x = _a.x; s.y = _a.y; s.z = _a.z; } return; }
+    const c = l && o ? cabOf(l, o) : null;
+    if (!s.from) {
+      const ex = l.exitFor() || l.B;
+      s.from = { x: s.x, y: s.y, z: s.z }; s.exitX = ex.x + rnd(-2.5, 2.5); s.exitZ = ex.z + rnd(-2.5, 2.5);
+      if (c) { const d = this.doorPos(c, o, this.nearSide(c, o, s.exitX, s.exitZ), _d); s.via = { x: d.x, z: d.z }; }
+      else s.via = { x: s.x + l.fwd.x * 1.6, z: s.z + l.fwd.z * 1.6 };
+      s.k = c ? 0.35 : 0.3;
+      s.dur = clamp(0.8 + Math.hypot(s.exitX - s.via.x, s.exitZ - s.via.z) / 3, 1.5, 4);
+    }
+    const t = clamp(s.t / s.dur, 0, 1), vy = this.h(s.via.x, s.via.z);
+    if (c) this.pose(s, false, true); else this.pose(s, l.T.kind === "chair" && t < s.k * 0.5);
+    if (t < s.k) {
+      const e = sm(t / s.k), x = lerp(s.from.x, s.via.x, e), z = lerp(s.from.z, s.via.z, e);
+      if (c) this.step(s, x, lerp(s.from.y, vy, e), z, dt); else { s.x = x; s.z = z; s.y = lerp(s.from.y, vy, e); }
+    } else {
+      const e = (t - s.k) / (1 - s.k), x = lerp(s.via.x, s.exitX, e), z = lerp(s.via.z, s.exitZ, e);
+      this.step(s, x, this.h(x, z), z, dt);
+    }
+    if (t >= 1) { this.pose(s, false); s.st = "choose"; s.atTop = true; s.veh = null; s.lift = null; s.from = null; }
   }
 
   /* ---- Remontées : chargement et déchargement ---- */
@@ -303,22 +365,22 @@ export class Skiers {
       const k = l.T.kind, q = this.queues.get(l);
       for (const o of l.veh) {                                // déchargement
         if (!o.pax?.length || !l.arrived(o)) continue;
-        o.pax.forEach((s, i) => { s.st = "exit"; s.t = -i * 0.22; s.from = null; s.gone = o; });
+        o.pax.forEach((s, i) => { s.st = "exit"; s.t = -i * Math.min(0.3, 6 / o.pax.length); s.from = null; s.gone = o; });
         o.pax = [];
       }
       if (!q?.length || !l.running || l.emergency || l.v < 0.05) continue;
-      const n = SEATS[l.key] || 1;
       for (let vi = 0; vi < l.veh.length; vi++) {
         const o = l.veh[vi];
         if (o.st && o.st !== "line") continue;
         let ok = false;
         if (k === "tram" || k === "funi") ok = l.dwell > 0 && (vi === 0 ? l.p : l.L - l.p) < 3;
         else { const lp = l.loopLen, dl = k === "belt" ? o.u : ((o.u - l.uBottom + lp + 8) % lp) - 8; ok = k === "belt" ? dl >= 0 && dl < 2 : dl > -1.5 && dl < 1.5; }
+        const n = seatsOf(l, o);
         if (!ok || (o.pax?.length || 0) >= n) continue;
         o.pax = o.pax || [];
         const take = [];
         for (const s of q) { if (take.length + o.pax.length >= n) break; if (s.ready) take.push(s); else break; }
-        take.forEach((s) => { q.splice(q.indexOf(s), 1); s.st = "board"; s.t = 0; s.veh = o; s.seatN = Math.min(n, 6); s.seatI = o.pax.length; s.sx = s.x; s.sy = s.y; s.sz = s.z; s.lift = l; o.pax.push(s); });
+        take.forEach((s) => { q.splice(q.indexOf(s), 1); s.st = "board"; s.t = 0; s.veh = o; s.seatN = n; s.seatI = o.pax.length; s.side = 0; s.sx = s.x; s.sy = s.y; s.sz = s.z; s.lift = l; o.pax.push(s); });
       }
     }
   }
@@ -341,7 +403,7 @@ export class Skiers {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const s = this.list[i], m = s.m;
       if (s.lift && !lifts.includes(s.lift) && (s.st === "queue" || s.st === "board" || s.st === "ride")) { s.st = "choose"; s.veh = null; this.pose(s, false); s.y = this.h(s.x, s.z); }
-      if ((min >= NIGHT - 60 || this.storm) && s.st !== "leave" && s.st !== "ride" && s.st !== "board" && s.st !== "busw" && s.st !== "tobus") s.st = "leave";     // dernière heure : tout le monde rentre
+      if ((min >= NIGHT - 60 || this.storm) && s.st !== "leave" && s.st !== "ride" && s.st !== "board" && s.st !== "exit" && s.st !== "busw" && s.st !== "tobus") s.st = "leave";     // dernière heure : tout le monde rentre
       switch (s.st) {
         case "choose": this.choose(s, lifts, pistes); break;
         case "idle": {                                                                    // rien à faire ici : patiente, puis rentre
@@ -375,32 +437,15 @@ export class Skiers {
           if (s.wait > 260 && (!l.running || l.emergency || s.wait > 480)) { q.splice(idx, 1); s.avoid = l; s.st = "choose"; }
           break;
         }
-        case "board": {
-          const o = s.veh; s.t += dt / 1.0; this.pose(s, true);
-          this.seatPos(s.lift, o, s, _a);
-          const t = clamp(s.t, 0, 1), e = t * t * (3 - 2 * t);
-          s.x = lerp(s.sx, _a.x, e); s.z = lerp(s.sz, _a.z, e); s.y = lerp(s.sy, _a.y, e);
-          if (s.t >= 1) s.st = "ride";
-          this.pose(s, s.lift.T.kind === "chair"); s.yaw = Math.atan2(o.g.position.x - s.x, 0) || s.yaw;
-          break;
-        }
+        case "board": this.boarding(s, dt); break;
         case "ride": {
           const l = s.lift, o = s.veh, k = l.T.kind; this.seatPos(l, o, s, _a);
           s.x = _a.x; s.y = _a.y; s.z = _a.z;
-          this.pose(s, k === "chair");
+          this.pose(s, k === "chair" && !o.cab, !!cabOf(l, o));
           if (!o.pax?.includes(s)) { s.st = "exit"; s.t = 0; s.from = null; }
           break;
         }
-        case "exit": {
-          s.t += dt; if (s.t < 0) { const l = s.lift, o = s.veh; if (l && o) { this.seatPos(l, o, s, _a); s.x = _a.x; s.y = _a.y; s.z = _a.z; } break; }
-          const l = s.lift, ex = l.exitFor() || l.B;
-          if (!s.from) { s.from = { x: s.x, y: s.y, z: s.z }; this.pose(s, false); s.exitX = ex.x + rnd(-2.5, 2.5); s.exitZ = ex.z + rnd(-2.5, 2.5); }
-          const t = clamp(s.t / 1.0, 0, 1), e = t * t * (3 - 2 * t), gy = this.h(s.exitX, s.exitZ);
-          s.x = lerp(s.from.x, s.exitX, e); s.z = lerp(s.from.z, s.exitZ, e); s.y = lerp(s.from.y, gy, e);
-          s.yaw += wrapA(Math.atan2(l.fwd.x, l.fwd.z) - s.yaw) * Math.min(1, dt * 4);
-          if (t >= 1) { s.st = "choose"; s.atTop = true; s.veh = null; s.lift = null; }
-          break;
-        }
+        case "exit": this.exiting(s, dt); break;
         case "ski": this.ski(s, dt); break;
         case "down":                                                                       // blessé : attend les secours
           s.downT += dt;
@@ -422,10 +467,11 @@ export class Skiers {
         }
       }
       /* affichage */
-      const vis = !(s.st === "ride" && (s.lift?.T.kind === "cabin" || s.lift?.T.kind === "tram" || s.lift?.T.kind === "funi")) && !(s.st === "board" && s.lift?.T.kind === "cabin" && s.t > 0.8);
-      m.visible = vis;
+      const aboard = (s.st === "ride" || (s.st === "exit" && s.t < 0)) && s.veh && cabOf(s.lift, s.veh);
+      m.visible = !aboard || s.veh.open > 0.2;                     // dans une cabine : visible tant que les portes sont ouvertes (en gare)
       m.position.set(s.x, s.y, s.z);
-      if ((s.st === "ride" || (s.st === "board" && s.seated)) && s.veh) { m.quaternion.copy(s.veh.g.quaternion); if (s.lift.T.kind !== "chair") m.rotation.set(0, s.lift.yaw, 0); }
+      if (s.st === "ride" && s.veh) { if (s.seated) m.quaternion.copy(s.veh.g.quaternion); else m.rotation.set(0, s.lift.yaw, 0); }
+      else if ((s.st === "board" || s.st === "exit") && s.seated && s.veh) m.quaternion.copy(s.veh.g.quaternion);
       else if (s.st === "down" || s.st === "carried") { _e.set(-1.5, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); m.position.y += 0.22; }
       else { _e.set(s.lean || 0, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); }
     }
