@@ -1,5 +1,6 @@
+
 /* App « Montagne » (dernier niveau / bac à sable) : modeler le relief au doigt. */
-const CELL = 5, TOOLS = [["up", "⬆️ Lever"], ["down", "⬇️ Creuser"], ["smooth", "〰️ Lisser"], ["flat", "➖ Aplanir"], ["cam", "✋ Caméra"]];
+const CELL = 5, TOOLS = [["up", "⬆️ Lever"], ["down", "⬇️ Creuser"], ["smooth", "〰️ Lisser"], ["flat", "➖ Aplanir"], ["plant", "🌲 Planter"], ["cut", "🪓 Raser"], ["cam", "✋ Caméra"]];
 const SIZES = [["Petit", 25], ["Moyen", 50], ["Grand", 90]];
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -32,15 +33,18 @@ export class Montagne {
   stop() { if (!this.active) return; this.end(); this.active = false; this.bar.classList.add("hidden"); this.api.done(); }
   end() {
     const t = this.touch; if (!t) return; this.touch = null;
-    if (t.old.size) { this.undo.push(t.old); if (this.undo.length > 15) this.undo.shift(); this.flush(); this.api.refresh(null); }
-    else if (t.tried) this.api.toast("Zone protégée : enlève la piste, la remontée ou le bâtiment pour modeler ici.");
+    if (t.snap) { this.undo.push({ trees: t.snap }); if (this.undo.length > 15) this.undo.shift(); }
+    else if (t.old.size) { this.undo.push(t.old); if (this.undo.length > 15) this.undo.shift(); this.flush(); this.api.refresh(null); }
+    else if (t.tried && this.tool !== "plant" && this.tool !== "cut") this.api.toast("Zone protégée : enlève la piste, la remontée ou le bâtiment pour modeler ici.");
   }
   flush() { if (this.box) { this.api.refresh(this.box); this.box = null; } }
   grow(x0, z0, x1, z1) { const b = this.box; this.box = b ? { x0: Math.min(b.x0, x0), z0: Math.min(b.z0, z0), x1: Math.max(b.x1, x1), z1: Math.max(b.z1, z1) } : { x0, z0, x1, z1 }; }
   tick(dt) {
     const t = this.touch; if (!this.active || !t) return;
-    if ((this.t += dt) < 0.09) return; const step = Math.min(this.t, 0.15); this.t = 0;
+    const wood = this.tool === "plant" || this.tool === "cut";
+    if ((this.t += dt) < (wood ? 0.25 : 0.09)) return; const step = Math.min(this.t, 0.15); this.t = 0;
     const p = this.api.pick(t.ev); if (!p) return; t.tried = true;
+    if (wood) { const before = t.snap || this.api.treeState(); if (this.api.trees(this.tool, p.x, p.z, this.r)) t.snap = before; return; }
     const N = this.N, h = this.api.SIZE / 2, R = this.r, d = this.d;
     const i0 = Math.max(1, Math.floor((p.x - R + h) / CELL)), i1 = Math.min(N - 2, Math.ceil((p.x + R + h) / CELL));
     const j0 = Math.max(1, Math.floor((p.z - R + h) / CELL)), j1 = Math.min(N - 2, Math.ceil((p.z + R + h) / CELL));
@@ -61,13 +65,17 @@ export class Montagne {
     this.grow(p.x - R - CELL, p.z - R - CELL, p.x + R + CELL, p.z + R + CELL); this.flush();
   }
   restore(map) {
+    if (map.trees) return this.api.setTreeState(map.trees);
     for (const [k, v] of map) { this.d[k] = v; const x = (k % this.N) * CELL - this.api.SIZE / 2, z = Math.floor(k / this.N) * CELL - this.api.SIZE / 2; this.grow(x - CELL, z - CELL, x + CELL, z + CELL); }
     this.flush(); this.api.refresh(null);
   }
   reset() {                                     // ne touche pas au terrain sous les constructions
     const map = new Map(), h = this.api.SIZE / 2;
     this.d.forEach((v, k) => { if (v && this.api.blocked((k % this.N) * CELL - h, Math.floor(k / this.N) * CELL - h) > 0.99) map.set(k, 0); });
-    if (!map.size) return this.api.toast("Rien à remettre à zéro.");
+    const tr = this.api.treeState(), woods = tr.p.length || tr.c.length;
+    if (!map.size && !woods) return this.api.toast("Rien à remettre à zéro.");
+    if (woods) { this.api.setTreeState(null); this.undo.push({ trees: tr }); }
+    if (!map.size) return;
     this.undo.push(new Map([...map.keys()].map((k) => [k, this.d[k]]))); this.restore(map);
   }
   ui() {
