@@ -1,3 +1,4 @@
+
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { propParts, POLE } from "./props.js";
@@ -189,11 +190,12 @@ export class Skiers {
     this.summer = false; this.dark = false; this.bonus = 1;
     this.sched = { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };     // horaires du domaine (modifiés depuis la tablette)
     this.geo = JACKETS.map((j, i) => {                                // silhouettes issues des modèles 3D : couleurs de veste, casque, skis et vélo variées
-      const n = JACKETS.length, h = JACKETS[(i + 3) % n], k = { jacket: j, helmet: h, ski: SKI_COL[i % SKI_COL.length], pack: JACKETS[(i + 5) % n], frame: JACKETS[(i + 5) % n], fork: JACKETS[(i + 2) % n], rim: SKI_COL[(i + 3) % SKI_COL.length] };
-      return { stand: skierGeo("stand", k), walk: skierGeo("stand", { ...k, noSki: true, carry: true }), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }) };
+      const n = JACKETS.length, h = JACKETS[(i + 3) % n], k = { pants: [0x1d2433, 0x23272e, 0x2b3a55, 0x3a2f2a][i % 4], lens: [0xf2a11c, 0x1ad9f2, 0xc24bd6, 0x2b3038][(i + 1) % 4], bag: i % 3 === 0, jacket: j, helmet: h, ski: SKI_COL[i % SKI_COL.length], pack: JACKETS[(i + 5) % n], frame: JACKETS[(i + 5) % n], fork: JACKETS[(i + 2) % n], rim: SKI_COL[(i + 3) % SKI_COL.length] };
+      return { stand: skierGeo("stand", k), walk: skierGeo("stand", { ...k, noSki: true, carry: true }), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }),
+        lo: { stand: skierGeo("stand", { ...k, low: true }), walk: skierGeo("stand", { ...k, low: true, noSki: true, carry: true }), seat: skierGeo("seat", { ...k, low: true }) } };
     });
   }
-  geoFor(s, seated) { const g = this.geo[s.ji]; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
+  geoFor(s, seated) { const G = this.geo[s.ji], g = s.far ? { ...G, ...G.lo } : G; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
   get openToday() { return !!this.sched.days[this.sched.day % 7]; }
   /* rupture d'une remontée : les passagers tombent et deviennent blessés au sol */
@@ -208,7 +210,7 @@ export class Skiers {
     return n;
   }
   clear() { for (const s of this.list) this.group.remove(s.m); this.list = []; this.queues.clear(); this.acc = 0; }
-  dispose() { this.clear(); this.geo.forEach((g) => Object.values(g).forEach((x) => x.dispose())); this.mat.dispose(); }
+  dispose() { this.clear(); this.geo.forEach(({ lo, ...g }) => [...Object.values(g), ...Object.values(lo)].forEach((x) => x.dispose())); this.mat.dispose(); }
   get count() { return this.list.length; }
   byLevel() { const r = [0, 0, 0, 0]; this.list.forEach((s) => r[s.skill]++); return r; }
   queued(l) { return this.queues.get(l)?.length || 0; }
@@ -468,7 +470,9 @@ export class Skiers {
       }
       /* affichage */
       const aboard = (s.st === "ride" || (s.st === "exit" && s.t < 0)) && s.veh && cabOf(s.lift, s.veh);
-      m.visible = !aboard || s.veh.open > 0.2;                     // dans une cabine : visible tant que les portes sont ouvertes (en gare)
+      const e = this.eye, far = !!e && (e.x - s.x) ** 2 + (e.y - s.y) ** 2 + (e.z - s.z) ** 2 > 1300;   // loin : modèle allégé, sans ombre
+      if (far !== !!s.far) { s.far = far; m.geometry = this.geoFor(s, s.seated); m.castShadow = !far; }
+      m.visible = !aboard || !far || s.veh.open > 0.2;             // cabines vitrées : on voit les passagers de près, portes fermées aussi
       m.position.set(s.x, s.y, s.z);
       if (s.st === "ride" && s.veh) { if (s.seated) m.quaternion.copy(s.veh.g.quaternion); else m.rotation.set(0, s.lift.yaw, 0); }
       else if ((s.st === "board" || s.st === "exit") && s.seated && s.veh) m.quaternion.copy(s.veh.g.quaternion);
