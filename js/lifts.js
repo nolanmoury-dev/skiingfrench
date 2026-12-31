@@ -265,7 +265,7 @@ export class Lift {
     };
     if (k === "tram" || k === "funi") this.veh = [add(), add()];
     else {
-      const loop = this.loopLen, N = Math.max(2, Math.floor(loop / T.spacing));
+      const loop = this.loopLen, N = Math.max(2, Math.floor(loop / (T.spacing * (lifthooks.spread || 1))));
       for (let i = 0; i < N; i++) { const o = add(); o.u = (i * loop) / N; this.veh.push(o); }
     }
 
