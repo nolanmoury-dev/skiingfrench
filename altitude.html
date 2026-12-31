@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Altitudes des 2 Alpes</title>
+<body style="font:18px system-ui;padding:24px;text-align:center">
+<h2>Altitudes des 2 Alpes</h2>
+<button id="go" style="font:600 20px system-ui;padding:14px 22px">⛰️ Récupérer les altitudes</button>
+<p id="msg"></p>
+<p><a id="dl" style="display:none">⬇️ Télécharger altitudes.json</a></p>
+<script>
+// grille identique à celle de la carte du jeu (x vers le sud, d vers l'est)
+const LAT0 = 45.008, LON0 = 6.1225, K = 0.124, CELL = 30, X0 = -700, D0 = -300, NX = 48, ND = 50;
+const go = document.getElementById("go"), msg = document.getElementById("msg"), dl = document.getElementById("dl");
+const pts = [];
+for (let j = 0; j < ND; j++) for (let i = 0; i < NX; i++)
+  pts.push([(LAT0 - (X0 + i * CELL) / (111200 * K)).toFixed(5), (LON0 + (D0 + j * CELL) / (78700 * K)).toFixed(5)]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), alt = [];
+go.onclick = async () => {
+  go.disabled = true;
+  try {
+    while (alt.length < pts.length) {             // reprend où ça s'est arrêté
+      const part = pts.slice(alt.length, alt.length + 100);
+      const url = "https://api.open-meteo.com/v1/elevation?latitude=" + part.map((p) => p[0]) + "&longitude=" + part.map((p) => p[1]);
+      const r = await fetch(url);
+      if (r.status === 429) { msg.textContent = "Le serveur demande de patienter (1 minute)…"; await sleep(62000); continue; }
+      if (!r.ok) throw new Error("erreur " + r.status);
+      alt.push(...(await r.json()).elevation.map(Math.round));
+      msg.textContent = Math.round((100 * alt.length) / pts.length) + " %";
+      await sleep(1200);
+    }
+    const file = new Blob([JSON.stringify({ x0: X0, d0: D0, cell: CELL, nx: NX, nd: ND, alt })], { type: "application/json" });
+    dl.href = URL.createObjectURL(file); dl.download = "altitudes.json"; dl.style.display = "inline";
+    msg.textContent = "Terminé ✅ Télécharge le fichier et envoie-le à Claude."; go.style.display = "none";
+  } catch (e) { msg.textContent = "Arrêt (" + e.message + "). Réappuie pour continuer."; go.disabled = false; }
+};
+</script>
