@@ -1,3 +1,4 @@
+
 import { Fleet, makeBuilding, isBuilding, BUILDINGS } from "./fleet.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -1640,7 +1641,7 @@ function resize() {
 }
 addEventListener("resize", resize);
 resize();
-lifthooks.eye = camera.position; skiers.eye = camera.position;                         // mécanismes des gares affichés seulement de près
+lifthooks.eye = camera.position;                                                                 // mécanismes des gares affichés seulement de près
 /* ---------- App Montagne ---------- */
 function freeAmount(x, z) {                               // 0 sous les constructions, 1 en pleine montagne
   let d = road.near(x, z).d - 20;
@@ -1693,6 +1694,7 @@ mont = new Montagne({
 buildWorld(newSeed());
 
 skiers = new Skiers(scene, height, () => lifts.filter((l) => !l.building), () => pistes);
+skiers.eye = camera.position;
 aval = new Avalanche(scene, height, { pistes: () => pistes, eqs: () => eqs, skiers: () => skiers, toast: (m) => toast(m), refresh: () => refreshPistes() });
 skiers.sched = sched;
 skiers.road = road; skiers.onTicket = (v) => earn("Forfaits", v * CROWD); skiers.exitFor = (s) => traffic.exitPoint(s); skiers.onExit = (st, s) => traffic.board(st, s);
