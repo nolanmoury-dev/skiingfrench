@@ -19,11 +19,17 @@ export class Weather {
   constructor(scene) {
     this.scene = scene; this.kind = "clair"; this.until = 0; this.manual = false;
     this.cur = { near: 350, far: 1100, dark: 0, fall: 0, wind: 0 };
-    this.N = 1800; this.pos = new Float32Array(this.N * 3); this.ph = new Float32Array(this.N);
-    for (let i = 0; i < this.N; i++) { this.pos[i * 3] = Math.random() * 120 - 60; this.pos[i * 3 + 1] = Math.random() * 70; this.pos[i * 3 + 2] = Math.random() * 120 - 60; this.ph[i] = Math.random() * 6.28; }
-    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.N * 3), 3));
-    this.mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.45, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true });
-    this.pts = new THREE.Points(g, this.mat); this.pts.frustumCulled = false; this.pts.visible = false; scene.add(this.pts);
+    const dc = document.createElement("canvas"); dc.width = dc.height = 32; const dg = dc.getContext("2d"); dg.fillStyle = "#fff"; dg.beginPath(); dg.arc(16, 16, 14, 0, 6.3); dg.fill();
+    const dot = new THREE.CanvasTexture(dc);                                      // flocons ronds, pas carrés
+    /* deux couches de flocons : une serrée autour de la caméra, une très large qui couvre tout le paysage visible */
+    this.layers = [{ N: 2200, B: 120, H: 70, size: 0.45 }, { N: 7000, B: 1000, H: 260, size: 1.5 }].map((L) => {
+      L.pos = new Float32Array(L.N * 3); L.ph = new Float32Array(L.N);
+      for (let i = 0; i < L.N; i++) { L.pos[i * 3] = Math.random() * L.B; L.pos[i * 3 + 1] = Math.random() * L.H; L.pos[i * 3 + 2] = Math.random() * L.B; L.ph[i] = Math.random() * 6.28; }
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(L.N * 3), 3));
+      L.mat = new THREE.PointsMaterial({ map: dot, alphaTest: 0.3, color: 0xffffff, size: L.size, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true });
+      L.pts = new THREE.Points(g, L.mat); L.pts.frustumCulled = false; L.pts.visible = false; scene.add(L.pts);
+      return L;
+    });
     this.t = 0; this.rain = false;
   }
   get def() { return KINDS[this.kind]; }
@@ -46,18 +52,24 @@ export class Weather {
     c.near = lerp(c.near, d.fog[0], k); c.far = lerp(c.far, d.fog[1], k); c.dark = lerp(c.dark, d.dark, k); c.fall = lerp(c.fall, d.fall, k); c.wind = lerp(c.wind, d.wind, k);
     this.scene.fog.near = c.near; this.scene.fog.far = c.far;
     const rain = this.kind === "pluie" || this.kind === "orage", on = c.fall > 0.03;
-    this.pts.visible = on;
+    for (const L of this.layers) L.pts.visible = on;
     if (!on) return;
-    if (rain !== this.rain) { this.rain = rain; this.mat.color.set(rain ? 0xa9bcd8 : 0xffffff); this.mat.size = rain ? 0.28 : 0.45; this.mat.opacity = rain ? 0.7 : 0.9; }
-    const n = Math.floor(this.N * Math.min(1, c.fall)), a = this.pts.geometry.attributes.position.array, P = this.pos;
-    const fall = rain ? 22 : 3.2 + 4 * c.wind, drift = (rain ? 3 : 2) + 16 * c.wind, B = 120, H = 70;
+    if (rain !== this.rain) { this.rain = rain; for (const L of this.layers) { L.mat.color.set(rain ? 0xa9bcd8 : 0xffffff); L.mat.size = L.size * (rain ? 0.62 : 1); L.mat.opacity = rain ? 0.7 : 0.9; } }
+    const fall = rain ? 22 : 3.2 + 4 * c.wind, drift = (rain ? 3 : 2) + 16 * c.wind;
     this.t += dt;
-    for (let i = 0; i < n; i++) {
-      const j = i * 3;
-      P[j + 1] -= fall * dt * (0.8 + 0.4 * ((i * 7) % 5) / 5); P[j] += (drift + (rain ? 0 : Math.sin(this.t * 1.3 + this.ph[i]) * 1.2)) * dt; P[j + 2] += (rain ? 0 : Math.cos(this.t + this.ph[i]) * 0.8) * dt;
-      if (P[j + 1] < 0) P[j + 1] += H; if (P[j] > B / 2) P[j] -= B; if (P[j] < -B / 2) P[j] += B; if (P[j + 2] > B / 2) P[j + 2] -= B; if (P[j + 2] < -B / 2) P[j + 2] += B;
-      a[j] = cam.x + P[j]; a[j + 1] = cam.y - 25 + P[j + 1]; a[j + 2] = cam.z + P[j + 2];
+    const wrap = (v, m) => ((v % m) + m) % m;
+    for (const L of this.layers) {
+      const n = Math.floor(L.N * Math.min(1, c.fall)), a = L.pts.geometry.attributes.position.array, P = L.pos, { B, H } = L;
+      for (let i = 0; i < n; i++) {
+        const j = i * 3;                                   // positions dans le monde, repliées autour de la caméra : la neige ne « suit » pas l'écran
+        P[j + 1] = wrap(P[j + 1] - fall * dt * (0.8 + (0.4 * ((i * 7) % 5)) / 5), H);
+        P[j] = wrap(P[j] + (drift + (rain ? 0 : Math.sin(this.t * 1.3 + L.ph[i]) * 1.2)) * dt, B);
+        P[j + 2] = wrap(P[j + 2] + (rain ? 0 : Math.cos(this.t + L.ph[i]) * 0.8) * dt, B);
+        a[j] = cam.x + wrap(P[j] - cam.x, B) - B / 2;
+        a[j + 1] = cam.y - H * 0.4 + wrap(P[j + 1] - cam.y, H); a[j + 2] = cam.z + wrap(P[j + 2] - cam.z, B) - B / 2;
+      }
+      if (B > 500) for (let i = 0; i < n; i++) { const j = i * 3, dx = a[j] - cam.x, dy = a[j + 1] - cam.y, dz = a[j + 2] - cam.z; if (dx * dx + dy * dy + dz * dz < 3600) a[j + 1] = -999; }   // pas de gros flocons sous le nez
+      L.pts.geometry.setDrawRange(0, n); L.pts.geometry.attributes.position.needsUpdate = true;
     }
-    this.pts.geometry.setDrawRange(0, n); this.pts.geometry.attributes.position.needsUpdate = true;
   }
 }
