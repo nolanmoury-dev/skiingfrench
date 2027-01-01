@@ -75,18 +75,21 @@ function boot(o, x, y, z) {
   if (!o.low) G.push(box(0.16, 0.022, 0.035, x, y + 0.2, z + 0.06, METAL), box(0.16, 0.022, 0.035, x, y + 0.13, z + 0.07, METAL), box(0.14, 0.028, 0.29, x, y + 0.006, z + 0.03, 0x0d0f13));
   return G;
 }
-function skiPair(o, y, z) {
+function skiPair(o, y, z, dz = [0, 0]) {
   const G = [];
-  for (const x of [-0.13, 0.13]) {
+  for (const [i, x] of [-0.13, 0.13].entries()) { const z0 = z; z += dz[i];
     G.push(box(0.096, 0.022, 1.52, x, y, z, o.ski), box(0.092, 0.022, 0.2, x, y + 0.035, z + 0.845, o.ski, -0.38), box(0.096, 0.02, 0.06, x, y + 0.004, z - 0.775, DARK));
     if (!o.low) G.push(box(0.025, 0.005, 1.1, x, y + 0.014, z + 0.12, 0xf4f7fb), box(0.075, 0.035, 0.1, x, y + 0.028, z - 0.17, DARK), box(0.075, 0.035, 0.08, x, y + 0.028, z + 0.2, DARK));
+    z = z0;
   }
   return G;
 }
+/* marche : 4 poses, la jambe avance puis se lève ; avec les skis aux pieds, elle glisse seulement */
+function gait(o, i) { if (o.step == null) return [0, 0]; const p = (o.step * Math.PI) / 2 + (i ? Math.PI : 0); return [Math.sin(p) * (o.noSki ? 0.25 : 0.18), o.noSki ? Math.max(0, Math.cos(p)) * 0.13 : 0]; }
 function standing(o, sh = 0) {
   const G = upper(o, [0.34, 0.94, 0.13], o.summer), pants = o.pants ?? 0x1d2433;
   G.push(oval(o, [0, 0.95, 0], 0.16, pants, [1.05, 0.75, 0.85]));
-  for (const x of [-0.11, 0.11]) G.push(cap(o, [x, 0.93, 0], [x * 1.15, 0.6, 0.035], 0.095, pants), cap(o, [x * 1.15, 0.6, 0.035], [x * 1.18, 0.29, 0], 0.08, pants), ...boot(o, x * 1.18, 0, 0));
+  for (const [i, x] of [-0.11, 0.11].entries()) { const [dz, dy] = gait(o, i); G.push(cap(o, [x, 0.93, 0], [x * 1.15, 0.6 + dy * 0.5, 0.035 + dz * 0.5 + dy * 0.6], 0.095, pants), cap(o, [x * 1.15, 0.6 + dy * 0.5, 0.035 + dz * 0.5 + dy * 0.6], [x * 1.18, 0.29 + dy, dz], 0.08, pants), ...boot(o, x * 1.18, dy, dz)); }
   if (!o.summer && !o.carry) for (const s of [-1, 1]) {                                               // bâtons en main
     G.push(cap(o, [s * 0.36, 0.98, 0.14], [s * 0.43, -0.04 - sh, -0.12], 0.009, METAL));
     if (!o.low) G.push(box(0.09, 0.012, 0.09, s * 0.424, 0.03 - sh, -0.1, DARK));
@@ -147,7 +150,7 @@ export function skierGeo(pose, o) {
   if (pose === "bike") return merge(rider(o));
   if (pose === "seat") return merge(seated(o));
   const withSki = !o.summer && !o.noSki;
-  return merge([...standing(o, withSki ? 0.05 : 0), ...(withSki ? skiPair(o, 0.02, 0.12) : []), ...(o.carry && !o.summer ? carried(o) : [])]);
+  return merge([...standing(o, withSki ? 0.05 : 0), ...(withSki ? skiPair(o, 0.02, 0.12, [gait(o, 0)[0], gait(o, 1)[0]]) : []), ...(o.carry && !o.summer ? carried(o) : [])]);
 }
 /* pièces du joueur en vue subjective : avant = −z (repère de la caméra) */
 export function skiRigGeo(color = 0x1fa6d0) { const g = merge(skisParts({ ski: color })); g.rotateY(Math.PI); return g; }
