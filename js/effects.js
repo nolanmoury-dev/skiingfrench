@@ -52,8 +52,8 @@ export class Effects {
       const near = this.lamps.map((e) => [(e.x - cam.x) ** 2 + (e.z - cam.z) ** 2, e]).sort((a, b) => a[0] - b[0]).slice(0, this.lights.length);
       this.lights.forEach((l, i) => { const e = near[i]?.[1]; if (e) { l.position.set(e.x, this.h(e.x, e.z) + 7.5, e.z); l.intensity = 90 * this.night; } else l.intensity = 0; });
     } else this.lights.forEach((l) => (l.intensity = 0));
-    for (const e of this.cannons) {                                      // jet de neige : seulement en hiver et si le canon est en marche
-      const f = e.fx, arr = f.geo.attributes.position.array, run = e.on && !this.summer;
+    for (const e of this.cannons) {                                      // jet de neige dès que le canon est en marche (l'été il coûte 3 fois plus)
+      const f = e.fx, arr = f.geo.attributes.position.array, run = e.on;
       const c = Math.cos(e.yaw), s = Math.sin(e.yaw), gy = this.h(e.x, e.z);
       f.emit += dt * 55 * (run ? 1 : 0);
       for (let i = 0; i < f.age.length; i++) {
@@ -75,3 +75,4 @@ export class Effects {
     }
   }
 }
+
