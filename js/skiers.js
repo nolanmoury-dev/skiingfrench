@@ -202,7 +202,8 @@ export class Skiers {
     return g;
   }
   geoFor(s, seated) {
-    if (!seated && !this.summer && s.gait != null) return this.frame(s.ji, !!s.walk, !!s.far, s.gait); const G = this.geo[s.ji], g = s.far ? { ...G, ...G.lo } : G; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
+    const summer = this.summer && !s.snow;                     // été : à skis sur une piste enneigée et damée, sinon à vélo
+    if (!seated && !summer && s.gait != null) return this.frame(s.ji, !!s.walk, !!s.far, s.gait); const G = this.geo[s.ji], g = s.far ? { ...G, ...G.lo } : G; return summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
   get openToday() { return !!this.sched.days[this.sched.day % 7]; }
   /* rupture d'une remontée : les passagers tombent et deviennent blessés au sol */
@@ -502,6 +503,7 @@ export class Skiers {
     const vmax = VMAX[s.skill] * (0.8 + 0.25 * (s.skill === p.lv ? 1 : 0)) * (1 + 0.12 * gm), tv = clamp(2.6 + _o.s * 34, 2.2, vmax);
     s.v += (tv - s.v) * Math.min(1, dt * 1.6);
     s.d += s.v * dt;
+    this.neige?.wear(p, s.d, s.v * dt); s.snow = this.summer && !!this.neige?.skiable(p);
     s.ph += dt * s.fq * (0.6 + s.v * 0.12);
     const amp = clamp(1.6 + s.skill * 1.1, 1, 5), off = clamp(s.off * 0.97 + Math.sin(s.ph) * amp * (1 - 0.15 * s.skill), -PW / 2 + 1, PW / 2 - 1);
     p.at(s.d, off, _o);
@@ -516,6 +518,7 @@ export class Skiers {
         s.st = "down"; s.downT = 0; s.v = 0; s.helped = false; s.lean = 0; this.pose(s, false); this.stats.accidents++; this.onAccident?.(s, p); return;
       }
     }
-    if (s.d >= p.len - 2) { s.st = "choose"; s.lean = 0; s.piste = null; s.atTop = false; }
+    if (s.d >= p.len - 2) { s.snow = false; s.st = "choose"; s.lean = 0; s.piste = null; s.atTop = false; }
   }
 }
+
