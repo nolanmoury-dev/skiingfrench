@@ -1,6 +1,6 @@
 /* SkiingFrench – service worker : fonctionne hors ligne après la première visite.
    Fichiers du jeu : réseau d'abord (toujours la dernière version), cache en secours. CDN (three.js, polices) : cache d'abord. */
-const V = "skiingfrench-v23";
+const V = "skiingfrench-v24";
 const CORE = ["./", "index.html", "css/style.css", "js/main.js", "js/lifts.js", "js/models.js", "js/skiers.js", "js/props.js", "js/effects.js", "js/fleet.js", "js/vehicles.js", "js/town.js", "js/parts.js", "js/weather.js", "js/tuto.js", "js/audio.js",
   "js/race.js", "js/minigame.js", "js/skiermodels.js", "js/modeles3d.js", "js/avalanche.js", "js/modeles_avalanche.js", "js/construire.js", "js/modeles_construction.js", "js/niveaux.js", "js/graphics.js", "js/alpes.js", "js/montagne.js",
   "assets/logo.jpeg", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"];
@@ -23,3 +23,4 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(caches.match(r).then((m) => { const net = fetch(r).then(keep).catch(() => m); return m || net; }));
   }
 });
+
