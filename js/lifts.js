@@ -229,6 +229,8 @@ export class Lift {
       this.group.add(g);
     }
 
+    this.buildGates();
+
     /* gares + étiquette + balise de sélection */
     const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64;
     const c = cv.getContext("2d");
@@ -436,6 +438,7 @@ export class Lift {
       const cab = pmesh(set, "GareFixe_CabaneOperateur", PM.red); cab.position.x = -(P + 1.2) + 2.1; n.add(own(cab)); n.add(pmesh(set, "Tapis_Embarquement", PM.dark));
     }
     this.mechanism(n, { deb, end, R0, z0, P, Z, sc });
+    this.casing(n, { end, R0, z0, P, Z });
     g.add(n);
   }
 
@@ -598,10 +601,57 @@ export class Lift {
       }
     }
     parts.push(gBox(0.5, 1.5, 0.9, -P + 0.1, 0.75 + 0.4, Z - 1.3, 0xdfe4ea), gBox(0.04, 0.12, 0.12, -P + 0.37, 1.6, Z - 1.5, 0x1fa64a), gBox(0.04, 0.12, 0.12, -P + 0.37, 1.6, Z - 1.2, Rd));   // armoire électrique
-    for (const x of [P - 0.28, P + 0.02]) parts.push(gBox(0.05, 5.6, 0.05, x, 2.8, Z - 0.75, S));
-    for (let y = 0.6; y < 5.5; y += 0.35) parts.push(gBox(0.3, 0.035, 0.035, P - 0.13, y, Z - 0.75, S));      // échelle d'accès
     for (const x of [-1.3, 1.3]) { const lamp = new THREE.Mesh(BOXG, LAMP); lamp.scale.set(0.14, 0.05, 2 * Z - 2); lamp.position.set(x, 5.68, 0); d.add(lamp); }   // réglettes sous le toit
     const m = new THREE.Mesh(mergeParts(parts), MECH); this.own.push(m.geometry); d.add(m); n.add(d); this.details.push(d);
+  }
+
+  /* capot sous la mécanique : d'en bas on ne voit que le rail et le câble ; l'échelle monte sur la passerelle, d'où on voit tout */
+  casing(n, { end, R0, z0, P, Z }) {
+    const y = this.T.s3 ? 5.16 : 4.66, x = R0 + 0.55, lz = Z - 0.75, S = 0xb7bec7, parts = [];
+    parts.push(gBox(2 * x, 0.08, 2 * Z - 0.5, 0, y, 0, 0xd5dbe2));
+    for (const s of [-1, 1]) parts.push(gBox(0.09, 0.17, 2 * Z - 0.4, s * x, y, 0, 0x1d232c), gBox(0.06, 0.66, 2 * Z - 0.5, s * x, y + 0.36, 0, 0x8d96a2), gBox(0.09, 0.06, 2 * Z - 0.4, s * x, y + 0.7, 0, 0x1d232c));   // joue qui cache les pneus
+    for (const e of [-1, 1]) parts.push(gBox(2 * x, 0.17, 0.09, 0, y, e * (Z - 0.25), 0x1d232c));
+    parts.push(gCyl(R0 - 0.5, R0 - 0.6, 0.1, 0, 4.19, z0, 0xcfd6de, 32), gCyl(0.5, 0.5, y - 4.2, 0, (y + 4.2) / 2, z0, 0x8d96a2, 16));   // cache de poulie
+    parts.push(gBox(P - x + 0.3, 0.07, 0.9, (P + x - 0.3) / 2, y, lz - 0.2, 0x8f98a5));                                            // passerelle vers l'échelle
+    for (const dx of [-0.28, 0.02]) parts.push(gBox(0.05, y + 1.0, 0.05, P + dx, (y + 1.0) / 2, lz, S));
+    for (let h = 0.5; h < y; h += 0.33) parts.push(gBox(0.3, 0.035, 0.035, P - 0.13, h, lz, 0xf2c014));
+    const g = mergeParts(parts); this.own.push(g); const o = new THREE.Mesh(g, SHELL); o.receiveShadow = true; o.userData.lift = this; this.pick.push(o); n.add(o);
+    for (let i = -2; i <= 2; i++) for (const s of [-1, 1]) { const lamp = new THREE.Mesh(BOXG, LAMP); lamp.scale.set(0.08, 0.03, 0.7); lamp.position.set(s * (R0 - 0.9), y - 0.055, i * (Z / 2.8)); n.add(lamp); }
+    (this.climbs ||= []).push({ n, y: y + 0.04, foot: new THREE.Vector3(P - 0.13, 0, lz - 0.5), top: new THREE.Vector3(x - 0.35, 0, lz - 0.8), x0: -x + 0.25, x1: x - 0.25, z0: -Z + 0.5, z1: Z - 0.5 });
+  }
+
+  /* ---- Portillons de la file (gare de départ) et tapis d'embarquement des 6 places ---- */
+  buildGates() {
+    const T = this.T, k = T.kind; if (k !== "chair" && k !== "cabin") return;
+    const f = this.fwd, p = this.perp, r = this.r, A = this.A, q0 = (this.queueStart = Math.max(4.6, r + 3.2));
+    const at = (back, side, y = 0) => { const x = A.x - f.x * back + p.x * side, z = A.z - f.z * back + p.z * side; return new THREE.Vector3(x, this.h(x, z) + y, z); };
+    const parts = [], yaw = this.yaw, post = (back, side) => { const a = at(back, side); parts.push(gCyl(0.05, 0.05, 1.1, a.x, a.y + 0.55, a.z, 0xb7bec7, 8), gCyl(0.09, 0.09, 0.06, a.x, a.y + 1.12, a.z, 0x2563a8, 8)); };
+    this.gates = [];
+    for (let i = 0; i <= 5; i++) {
+      const side = i - 2.5, b = q0 - 0.65; post(b, side);
+      for (let j = 0; j < 4; j++) { post(b + 1.3 * (j + 1), side); parts.push(gBar(at(b + 1.3 * j, side, 0.92).toArray(), at(b + 1.3 * (j + 1), side, 0.92).toArray(), 0.035, i % 5 ? 0x2563a8 : 0xd8323b)); }
+      if (i === 5) continue;
+      const box = at(b, side + 0.08); parts.push(gBox(0.16, 0.5, 0.3, box.x, box.y + 0.75, box.z, 0x1d232c));
+      const wing = new THREE.Group(); wing.position.copy(at(b, side + 0.08)); const base = Math.atan2(-p.z, p.x); wing.rotation.y = base;
+      const wg = mergeParts([gBox(0.82, 0.05, 0.05, 0.43, 0.95, 0, 0xd8323b), gBox(0.82, 0.05, 0.05, 0.43, 0.6, 0, 0xd8323b), gBox(0.05, 0.4, 0.05, 0.83, 0.775, 0, 0xd8323b), gBox(0.5, 0.18, 0.02, 0.45, 0.775, 0, 0xe8edf2)]); this.own.push(wg);
+      wing.add(new THREE.Mesh(wg, PYM)); this.group.add(wing); this.gates.push({ o: wing, base, side: side + 0.5, t: 0, a: 0 });
+    }
+    const g = mergeParts(parts); this.own.push(g); const m = new THREE.Mesh(g, PYM); m.castShadow = true; this.group.add(m);
+    if ((this.key === "tsd6" || this.key === "tmx") && this.id % 2 === 1) {                     // tapis d'embarquement (une gare sur deux)
+      const cv = document.createElement("canvas"); cv.width = 32; cv.height = 64; const c = cv.getContext("2d");
+      c.fillStyle = "#181b20"; c.fillRect(0, 0, 32, 64); c.fillStyle = "#555d69"; c.fillRect(0, 0, 32, 7);
+      const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.repeat.set(1, 6);
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }), len = 3.4, mid = at(r + 0.9, 0), top = this.h(A.x, A.z) + 0.47;
+      const bg = new THREE.BoxGeometry(4.6, 0.5, len), belt = new THREE.Mesh(bg, [M.dark, M.dark, mat, M.dark, M.dark, M.dark]);
+      belt.position.set(mid.x, top - 0.25, mid.z); belt.rotation.y = yaw; belt.receiveShadow = true; this.group.add(belt); this.own.push(bg, mat, tex);
+      for (const s of [-1, 1]) { const eg = new THREE.BoxGeometry(0.14, 0.09, len), e = new THREE.Mesh(eg, M.orange); e.position.set(mid.x + p.x * s * 2.36, top, mid.z + p.z * s * 2.36); e.rotation.y = yaw; this.group.add(e); this.own.push(eg); }
+      this.belt = tex;
+    }
+  }
+  openGate(side) { let best = null; for (const g of this.gates || []) if (!best || Math.abs(g.side - side) < Math.abs(best.side - side)) best = g; if (best) best.t = 1.4; }
+  gateStep(dt) {
+    for (const g of this.gates || []) { g.t = Math.max(0, g.t - dt); g.a += ((g.t > 0 ? 1.45 : 0) - g.a) * Math.min(1, dt * 8); g.o.rotation.y = g.base + g.a; }
+    if (this.belt) this.belt.offset.y = (this.belt.offset.y + dt * this.v * 1.4) % 1;
   }
 
   /* ---- Hangar : télésièges débrayables et cabines se rangent petit à petit (rail de garage), puis ressortent ---- */
@@ -820,6 +870,7 @@ export class Lift {
   update(dt, time) {
     if (lifthooks.eye) { const e = lifthooks.eye, lim = 120 * 120; this.details.forEach((d, i) => { const p = i ? this.B : this.A; d.visible = (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < lim && e.y - this.h(p.x, p.z) < 60; }); }
     if (this.brk) this.brkStep(dt); else this.passTick();
+    this.gateStep(dt);
     const { T, L } = this, k = T.kind, target = this.running && !this.emergency ? this.speedPct / 100 : 0;
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
