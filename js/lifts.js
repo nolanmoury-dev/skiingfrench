@@ -61,7 +61,7 @@ function pmesh(set, name, m, centered) {
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
 const SHELL = new THREE.MeshStandardMaterial({ emissive: 0x0b0e13, vertexColors: true, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
-const SHELL_GLASS = new THREE.MeshStandardMaterial({ color: 0x5f86ad, metalness: 0.6, roughness: 0.1, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
+const SHELL_GLASS = new THREE.MeshStandardMaterial({ color: 0x27405e, metalness: 0.75, roughness: 0.08, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false });
 const quadGeo = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(12, 2)); g.computeVertexNormals(); return g; };
 /* ---- Pylône de télésiège réaliste : un seul maillage fusionné (couleurs par sommet) + galets qui tournent ---- */
 export const lifthooks = { clack: null, eye: null };                 // appelé quand un véhicule passe sur un pylône : (x, y, z, vitesse m/s)
@@ -94,6 +94,7 @@ const pbox = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(BOXG, m); o.sca
 
 const sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
+const DROP = 0.55;                                   // la cabine débrayée descend sur le rail de gare
 
 function ribbon(pts, perp, half, m) {
   const pos = [], idx = [];
@@ -135,11 +136,11 @@ export class Lift {
     this.yaw = Math.atan2(ux, uz);
     this.camYaw = Math.atan2(-ux, -uz);              // cap de la caméra à pied dans le sens de la montée
     this.fwd = new THREE.Vector3(ux, 0, uz); this.r = T.gap / 2;   // sens du câble, rayon de la poulie
-    this.details = []; this.cons = []; this.exits = []; this.tags = []; this.spin = []; this.cables = []; this.pyl = []; this.wind = 0; this.brk = null;
+    this.details = []; this.cons = []; this.exits = []; this.tags = []; this.spin = []; this.cables = []; this.pyl = []; this.rollers = []; this.phys = null; this.wind = 0; this.brk = null;
     this.screen = new THREE.MeshStandardMaterial({ color: 0x0b0e13, emissive: 0x2f6fb8, emissiveIntensity: 0.2, roughness: 0.3 });
     this.own.push(this.screen);
     this.flat = hang || k === "surface";           // véhicules suspendus : toujours à la verticale
-    const seg = T.s3 ? 24 : 8;                      // points de câble par travée (plus fin pour les longues portées du 3S)
+    const seg = T.s3 ? 24 : 16;                      // points de câble par travée (plus fin pour les longues portées du 3S)
     const at = (t) => [A.x + (B.x - A.x) * t, A.z + (B.z - A.z) * t];
     const line = [], tops = [];
 
@@ -160,7 +161,7 @@ export class Lift {
         const [x, z] = at(i / n);
         if (i > 0 && i < n) tops.push(new THREE.Vector3(x, ys[i], z));
         if (i < n) for (let j = 0; j < seg; j++) {
-          const f = j / seg, [px, pz] = at((i + f) / n), sag = Math.sin(Math.PI * f) * (L0 / n) * 0.012;
+          const f = j / seg, [px, pz] = at((i + f) / n), sag = Math.sin(Math.PI * f) * (L0 / n) * 0.016;
           line.push(new THREE.Vector3(px, ys[i] + (ys[i + 1] - ys[i]) * f - sag, pz));
         }
       }
@@ -174,6 +175,7 @@ export class Lift {
         if (dB < ext + 24) p.y = y1 + (p.y - y1) * sm((dB - ext) / 24);
       }
     }
+    this.flatS = (10.9 * this.r) / 2.1;              // longueur de câble couverte par la gare
     this.line = line; this.cum = [0];
     for (let i = 1; i < line.length; i++) this.cum.push(this.cum[i - 1] + line[i].distanceTo(line[i - 1]));
     this.L = this.cum[this.cum.length - 1];
@@ -181,22 +183,25 @@ export class Lift {
 
     /* câbles, rails, tapis */
     const shifted = (s) => line.map((p) => p.clone().addScaledVector(this.perp, s));
-    const tube = (pts, r, m = M.cable, keep = false) => {
+    const tube = (pts, r, m = M.cable, keep = false, side = 0) => {
       const o = new THREE.Mesh(cableGeo(pts, r), m);
-      o.castShadow = true; this.own.push(o.geometry); this.group.add(o); if (keep) this.cables.push({ mesh: o, pts, r, m });
+      o.castShadow = true; this.own.push(o.geometry); this.group.add(o); if (keep) this.cables.push({ mesh: o, pts, r, m, side });
     };
     if (k === "belt") { const r = ribbon(line, this.perp, 0.7, M.dark); this.own.push(r.geometry); this.group.add(r); }
     else if (k === "funi") for (const s of [-1, 1]) {
       const r = ribbon(shifted((s * T.gap) / 2), this.perp, 1.2, M.dark); this.own.push(r.geometry); this.group.add(r);
       for (const d of [-0.7, 0.7]) tube(shifted((s * T.gap) / 2 + d), 0.09, M.steel);
-    } else for (const s of [-1, 1]) tube(shifted((s * T.gap) / 2), k === "tram" ? 0.08 : 0.045, M.cable, true);
-    if (T.s3) for (const s of [-1, 1]) for (const d of [-0.55, 0.55]) tube(shifted((s * T.gap) / 2 + d).map((p) => p.setY(p.y + 0.25)), 0.09, M.steel, true);   // porteurs
+    } else for (const s of [-1, 1]) tube(shifted((s * T.gap) / 2), k === "tram" ? 0.08 : 0.055, M.cable, true, s);
+    if (T.s3) for (const s of [-1, 1]) for (const d of [-0.55, 0.55]) tube(shifted((s * T.gap) / 2 + d).map((p) => p.setY(p.y + 0.25)), 0.09, M.steel, true, s);   // porteurs
 
-    /* rails de gare (débrayables) : la pince lâche le câble et roule sur le rail */
-    if (T.detach) for (const [s0, s1] of [[0, 34], [this.L - 34, this.L]]) for (const side of [-1, 1]) {
-      const n = Math.max(2, Math.ceil((s1 - s0) / 4)), pts = [];
-      for (let i = 0; i <= n; i++) pts.push(this.at(new THREE.Vector3(), s0 + ((s1 - s0) * i) / n, side).add(new THREE.Vector3(0, -0.62, 0)));
-      tube(pts, 0.07, M.steel);
+    /* rails de gare (débrayables) : la pince s'ouvre sous le toit, roule sur le rail ; la came pousse le levier */
+    if (T.detach) { const e = this.flatS, arc = (Math.PI * this.r) / 2;
+      for (const [s0, dir] of [[0, 1], [this.L, -1]]) for (const side of [-1, 1]) {
+        const rail = [], cam = [];
+        for (let i = 0; i <= 14; i++) { const d = (e * i) / 14; rail.push(this.at(new THREE.Vector3(), s0 + dir * d, side).addScaledVector(this.perp, -side * 0.14).add(_v.set(0, -DROP - 0.22, 0))); }
+        for (let i = 0; i <= 24; i++) { const d = e - 6 + (6.4 * i) / 24, g = this.grip(d + arc); cam.push(this.at(new THREE.Vector3(), s0 + dir * d, side).addScaledVector(this.perp, side * 0.27).add(_v.set(0, 0.29 - 0.2 * Math.sin(0.6 * g.jaw) - g.drop + (d > e - 0.6 ? (d - e + 0.6) * 0.25 : 0), 0))); }
+        tube(rail, 0.07, M.steel); tube(cam, 0.035, M.orange);
+      }
     }
 
     /* pylônes */
@@ -282,8 +287,8 @@ export class Lift {
     /* véhicules (avec leurs pièces animées) */
     const add = (cab = false) => {
       const g = T.model ? makeModel(cab ? "cabin" : T.model) : TPL[k].clone(); this.group.add(g);
-      const o = { g, cab, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [] };
-      g.traverse((c) => { if (c.userData.jaw) o.jaws.push(c); if (c.userData.bar) o.bars.push(c); if (c.userData.door) o.doors.push(c); if (c.userData.leaf) o.leaves.push(c); });
+      const o = { g, cab, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [], wheels: [], pa: 0, pw: 0 };
+      g.traverse((c) => { if (c.userData.jaw) o.jaws.push(c); if (c.userData.bar) o.bars.push(c); if (c.userData.door) o.doors.push(c); if (c.userData.leaf) o.leaves.push(c); if (c.userData.wheel) o.wheels.push(c); });
       return o;
     };
     if (k === "tram" || k === "funi") this.veh = [add(), add()];
@@ -327,7 +332,8 @@ export class Lift {
     }
     const mesh = new THREE.Mesh(mergeParts(parts), PYM); mesh.castShadow = true; this.own.push(mesh.geometry); mesh.userData.lift = this; this.pick.push(mesh); g.add(mesh);
     for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
-      const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * hw, top - 0.22 + dy((i - 3.5) * 0.4), (i - 3.5) * 0.4); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
+      const o = new THREE.Mesh(sheaveGeo(), PYM), z = (i - 3.5) * 0.4; o.position.set(s * hw, top - 0.22 + dy(z), z); g.add(o); this.spin.push({ o, a: "x", k: (-s) / 0.22 });
+      (this.rollers[this.pyl.length] ||= []).push({ o, z, y: o.position.y, side: -s });
     }
   }
 
@@ -431,7 +437,7 @@ export class Lift {
       const a = (i / N) * Math.PI, b = ((i + 1) / N) * Math.PI, top = i >= 11 && i < 17;
       for (let j = 0; j < planks; j++) {
         const z0 = -L + (2 * L * j) / planks, z1 = -L + (2 * L * (j + 1)) / planks - 0.035, v = (j * 7 + (i >> 2)) % 3;
-        strip(a, b, z0, z1, top ? (v ? 0xf2f6fb : 0xe4ecf5) : wood ? [0xb78350, 0xc08c58, 0xae7a48][v] : [0xc6cdd5, 0xd0d6dd, 0xbcc4cd][v]);
+        strip(a, b, z0, z1, top ? (v ? 0xf2f6fb : 0xe4ecf5) : wood ? [0x956535, 0x9d6d3b, 0x8c5e31][v] : [0xc6cdd5, 0xd0d6dd, 0xbcc4cd][v]);
         strip(a, b, z1, z1 + 0.035, top ? 0xdce4ee : 0x3a2c1e);
       }
       strip(a, b, -L, L, 0x8e9aab, 0.945);
@@ -598,8 +604,14 @@ export class Lift {
     const xMin = xr0 - rowSp / 2 - 0.8, xMax = xr0 + (rows - 1) * rowSp + rowSp / 2 + 0.8, zMin = zFar - 1.5, zMax = sf + 3.2;
     const wid = xMax - xMin, len = zMax - zMin, cx = (xMin + xMax) / 2, cz = (zMin + zMax) / 2;
     { const w0 = hg.localToWorld(new THREE.Vector3(cx, 0, cz)); this.pad = this.h.level?.(w0.x, w0.z, this.yaw, wid / 2 + 0.5, len / 2 + 0.5, p0.y - (T.s3 ? 5.42 : 4.62), 8); }   // plate-forme sous le hangar
-    hg.add(box(wid, 0.35, len, M.navy, cx, 1.55, cz), box(wid + 0.3, 0.1, len + 0.3, M.white, cx, 1.78, cz));
-    hg.add(box(0.12, T.s3 ? 7 : 6.2, len, M.glass, xMax, T.s3 ? -1.95 : -1.55, cz), box(wid, T.s3 ? 7 : 6.2, 0.12, M.glass, cx, T.s3 ? -1.95 : -1.55, zMin));
+    const wh = T.s3 ? 7 : 6.2, wy = T.s3 ? -1.95 : -1.55, deco = [gBox(wid + 0.5, 0.16, len + 0.5, cx, 1.42, cz, 0x1b212a), gBox(wid + 0.4, 0.16, len + 0.4, cx, 2.06, cz, 0x1b212a), gBox(wid + 0.1, 0.08, len + 0.1, cx, 2.2, cz, 0xf4f8fc)];
+    for (let z = zMin, i = 0; z < zMax - 0.05; z += 0.6, i++) for (const x of [xMin - 0.18, xMax + 0.18]) deco.push(gBox(0.08, 0.5, Math.min(0.57, zMax - z), x, 1.74, z + Math.min(0.57, zMax - z) / 2, [0x956535, 0x9d6d3b, 0x8c5e31][i % 3]));
+    for (let x = xMin, i = 0; x < xMax - 0.05; x += 0.6, i++) for (const z of [zMin - 0.18, zMax + 0.18]) deco.push(gBox(Math.min(0.57, xMax - x), 0.5, 0.08, x + Math.min(0.57, xMax - x) / 2, 1.74, z, [0x956535, 0x9d6d3b, 0x8c5e31][i % 3]));
+    for (let z = zMin; z <= zMax; z += len / Math.ceil(len / 2.2)) deco.push(gBox(0.12, wh, 0.09, xMax + 0.04, wy, z, 0x8d96a2));
+    for (let x = xMin; x <= xMax; x += wid / Math.ceil(wid / 2.2)) deco.push(gBox(0.09, wh, 0.12, x, wy, zMin - 0.04, 0x8d96a2));
+    for (const y of [wy - wh / 2, wy, wy + wh / 2 - 0.05]) deco.push(gBox(0.14, 0.09, len, xMax + 0.04, y, cz, 0x8d96a2), gBox(wid, 0.09, 0.14, cx, y, zMin - 0.04, 0x8d96a2));
+    const dg = mergeParts(deco); this.own.push(dg); const dm = new THREE.Mesh(dg, SHELL); dm.castShadow = true; hg.add(dm);
+    hg.add(box(0.06, wh, len, SHELL_GLASS, xMax, wy, cz), box(wid, wh, 0.06, SHELL_GLASS, cx, wy, zMin));
     const cv = document.createElement("canvas"); cv.width = 384; cv.height = 64;
     const c = cv.getContext("2d");
     c.fillStyle = "#000"; c.fillRect(0, 0, 384, 64); c.strokeStyle = "#2f6fb8"; c.lineWidth = 4; c.strokeRect(2, 2, 380, 60);
@@ -660,7 +672,7 @@ export class Lift {
   }
   toLine(o) {
     o.st = "line"; o.u = this.uMerge; o.slot = null;
-    const yL = this.at(_w, this.sMerge, -1).y - 0.6 * (1 - sm(this.apexDist(this.uMerge) / 26));
+    const yL = this.at(_w, this.sMerge, -1).y - this.grip(this.apexDist(this.uMerge)).drop;
     o.dy = o.g.position.y - yL;
   }
   hallStep(o, dt) {
@@ -774,7 +786,7 @@ export class Lift {
   }
   anim(o, openTarget, det, dt) {                    // pince, barre de sécurité, portes
     o.open += (openTarget - o.open) * Math.min(1, dt * 3.5);
-    for (const j of o.jaws) j.rotation.x = -det * 0.9;
+    for (const j of o.jaws) j.rotation.z = det * 0.6;
     for (const b of o.bars) b.rotation.x = -o.open * 1.35;
     for (const d of o.leaves) d.scale.z = 1 - 0.88 * o.open;
     for (const d of o.doors) { const w = d.userData.door.w, s = 1 - 0.9 * o.open; d.scale.z = s; d.position.z = -w / 2 + (w * s) / 2; }
@@ -788,6 +800,7 @@ export class Lift {
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
     const sp = T.speed * this.v;
     for (const s of this.spin) s.o.rotation[s.a] += sp * s.k * dt;                    // galets, poulies, pneus : v / r
+    this.physStep(dt, sp);
     if (k === "tram" || k === "funi") {            // va-et-vient : deux véhicules qui se croisent
       if (this.dwell > 0) { if (target > 0) this.dwell -= dt; }
       else {
@@ -799,22 +812,26 @@ export class Lift {
       this.put(this.veh[0].g, this.p, 1, this.dirSign);
       this.put(this.veh[1].g, L - this.p, -1, -this.dirSign);
       this.veh.forEach((o, i) => this.sway(o, time, 40, i ? L - this.p : this.p));
+      if (this.phys) this.veh.forEach((o, i) => this.ride(o, { side: i ? -1 : 1, s: i ? L - this.p : this.p }, sp * Math.min(1, 0.1 + Math.min(this.p, L - this.p) / 40), dt));
       for (const o of this.veh) this.anim(o, this.dwell > 0 ? 1 : 0, 0, dt);   // portes ouvertes à quai
     } else {                                       // boucle continue
       const loop = this.loopLen;
       for (const o of this.veh) {
         if (o.st && o.st !== "line") { this.hallStep(o, dt); continue; }   // véhicule en route vers / dans le hangar
         const d = k === "belt" ? 99 : this.apexDist(o.u);
-        const f = T.detach ? 0.16 + 0.84 * sm(d / 30) : 1;                // débrayable : ralentit en gare
+        const E = this.dEnt, f = T.detach ? 0.16 + 0.84 * sm((d - E * 0.3) / (E * 0.6)) : 1;   // débrayable : ralentit en gare, une fois lâché
         if (o.fall) { this.fallStep(o, dt); continue; }
         const u0 = o.u;
         o.u = (o.u + sp * f * dt) % loop;
         if (k === "belt") this.put(o.g, o.u, 0, 1); else this.place(o.g, o.u);
         this.sway(o, time, d);
+        const ls = this.phys && k !== "belt" && k !== "surface" ? this.lineS(o.u) : null;
+        if (ls) this.ride(o, ls, sp, dt);                                  // câble qui plie, balancement, passage des pylônes
         if (k === "chair" || k === "cabin") {
-          const near = 1 - sm(d / 26), det = T.detach ? near : 0;          // 1 = pince lâchée, véhicule posé sur le rail
-          if (det) o.g.position.y -= 0.6 * det;
-          this.anim(o, near > 0.6 ? 1 : 0, det, dt);                       // barre relevée, portes ouvertes en gare
+          const near = 1 - sm(d / (this.dEnt * 1.1)), g = T.detach ? this.grip(d) : { jaw: 0, drop: 0 };
+          o.g.position.y -= g.drop;
+          this.anim(o, near > 0.55 ? 1 : 0, g.jaw, dt);                    // barre relevée, portes ouvertes en gare
+          if (g.jaw > 0.3) for (const w of o.wheels) w.rotation.x += (sp * f * dt) / 0.06;
         }
         if (o.dy) { o.g.position.y += o.dy; o.dy *= Math.exp(-4 * dt); if (Math.abs(o.dy) < 0.005) o.dy = 0; }
         if (this.hall && this.mode === "store" && u0 < this.uDiv && o.u >= this.uDiv) this.toHall(o);   // aiguillage vers le hangar
@@ -827,6 +844,7 @@ export class Lift {
       for (const t of this.tags) {                                         // repères : le câble défile à pleine vitesse
         t.u = (t.u + sp * dt) % loop;
         this.place(t.m, t.u);
+        const ls = this.phys && this.lineS(t.u); if (ls) t.m.position.y += this.defl(ls.side, ls.s);
       }
     }
     if (this.pyl.length && !this.brk) {                                    // tempête : les pylônes oscillent (penchent le long de la ligne)
@@ -842,6 +860,75 @@ export class Lift {
     if (this.emergency) { sc.emissive.setHex(0xd8323b); sc.emissiveIntensity = 0.5 + 0.5 * Math.sin(time * 8); }
     else { sc.emissive.setHex(0x2f6fb8); sc.emissiveIntensity = this.running ? 0.9 : 0.2; }
     this.markers.forEach((m, i) => { m.visible = this.selected; m.position.y = m.userData.y + Math.sin(time * 3 + i) * 0.6; });
+  }
+
+  /* ---- Pince : distance au sommet du demi-tour → ouverture de la mâchoire et descente sur le rail ---- */
+  get dEnt() { return this.flatS + (Math.PI * this.r) / 2; }
+  grip(d) { const det = 1 - sm((d - (this.dEnt - 5)) / 4); return { jaw: sm(det * 2.5), drop: DROP * sm((det - 0.35) / 0.65) }; }
+
+  /* ---- Physique du câble : flèche sous le poids de chaque véhicule, vibration après les pylônes, arrêts et vent ---- */
+  lineS(u) {                                              // position dans la boucle → côté du câble et abscisse
+    const L = this.L, arc = Math.PI * this.r;
+    return u < L ? { side: 1, s: u } : u > L + arc && u < 2 * L + arc ? { side: -1, s: 2 * L + arc - u } : null;
+  }
+  spanOf(s) { const S = this.phys.sup; if (s <= S[0] || s >= S[S.length - 1]) return -1; let i = 0; while (s > S[i + 1]) i++; return i; }
+  defl(side, s) {
+    const P = this.phys; if (!P || !P.on) return 0; const i = this.spanOf(s); if (i < 0) return 0;
+    const len = P.sup[i + 1] - P.sup[i], x = (s - P.sup[i]) / len, k = side > 0 ? 0 : 1, l = P.load[k][i];
+    let y = 0; for (let j = 0; j < l.length; j += 2) { const a = l[j]; y += l[j + 1] * 4 * (x < a ? x * (1 - a) : a * (1 - x)); }
+    return -Math.min(y, P.max[i] * 1.7) - P.vy[k][i] * Math.sin(Math.PI * x) * Math.min(1, len / 20);
+  }
+  initPhys() {
+    const e = this.flatS, sup = [e, ...this.pylS.filter((s) => s > e + 4 && s < this.L - e - 4), this.L - e], n = sup.length - 1;
+    const mass = this.T.s3 ? 0.55 : this.T.kind === "tram" ? 1.6 : this.T.kind === "cabin" ? 1 : 0.7;
+    const two = (f) => [Array.from({ length: n }, f), Array.from({ length: n }, f)];
+    return { sup, mass, n, on: false, max: Array.from({ length: n }, (_, i) => Math.min(0.75, (sup[i + 1] - sup[i]) * 0.012) * mass), load: two(() => []), vy: two(() => 0), vv: two(() => 0), last: 0 };
+  }
+  physStep(dt, sp) {
+    const k = this.T.kind; if (this.brk || this.building || !(k === "chair" || k === "cabin" || k === "tram")) return;
+    const P = (this.phys ||= this.initPhys()), e = lifthooks.eye, A = this.A, B = this.B;
+    let near = true;
+    if (e) { const dx = B.x - A.x, dz = B.z - A.z, t = Math.max(0, Math.min(1, ((e.x - A.x) * dx + (e.z - A.z) * dz) / (dx * dx + dz * dz || 1))); near = (e.x - A.x - dx * t) ** 2 + (e.z - A.z - dz * t) ** 2 < 300 * 300; }
+    const was = P.on; P.on = near; if (!near) { if (was) this.bendCables(); return; }
+    const h = Math.min(dt, 0.08), acc = h > 0 ? Math.max(-3, Math.min(3, (sp - P.last) / h)) : 0; P.last = sp; P.acc = acc;
+    for (let s = 0; s < 2; s++) for (let i = 0; i < P.n; i++) {
+      P.load[s][i].length = 0;
+      const len = P.sup[i + 1] - P.sup[i], w = 6.283 * Math.max(0.45, Math.min(1.5, 40 / len));
+      if (acc) P.vv[s][i] += acc * h * 0.5;                                       // à-coup au démarrage et à l'arrêt
+      if (this.wind > 0.2) P.vv[s][i] += (Math.random() - 0.5) * this.wind * h * 5;
+      P.vv[s][i] += (-w * w * P.vy[s][i] - 0.11 * w * P.vv[s][i]) * h;
+      P.vy[s][i] = Math.max(-0.5, Math.min(0.5, P.vy[s][i] + P.vv[s][i] * h));
+    }
+    const load = (side, s) => { const i = this.spanOf(s); if (i < 0) return; const a = (s - P.sup[i]) / (P.sup[i + 1] - P.sup[i]); P.load[side > 0 ? 0 : 1][i].push(a, P.max[i]); };
+    const pos = [];
+    if (k === "tram") { load(1, this.p); load(-1, this.L - this.p); }
+    else for (const o of this.veh) { if ((o.st && o.st !== "line") || o.fall) continue; const ls = this.lineS(o.u); if (ls) { load(ls.side, ls.s); pos.push(ls); } }
+    this.bendCables(); this.rollPylons(pos);
+  }
+  bendCables() {                                           // déforme le maillage des câbles sans le reconstruire
+    for (const c of this.cables) {
+      const a = c.mesh.geometry.attributes.position, arr = a.array; c.base ||= arr.slice();
+      for (let i = 0; i < c.pts.length; i++) { const y = this.defl(c.side, this.cum[i]); for (let j = 0; j < 4; j++) { const q = (i * 4 + j) * 3 + 1; arr[q] = c.base[q] + y; } }
+      a.needsUpdate = true;
+    }
+  }
+  rollPylons(pos) {                                        // les galets s'enfoncent l'un après l'autre sous la pince
+    this.rollers.forEach((list, i) => {
+      if (!list) return; const s0 = this.pylS[i];
+      for (const r of list) { let d = 0; for (const v of pos) { if (v.side !== r.side) continue; const dz = v.s - s0; if (dz > -3 && dz < 3) d = Math.max(d, Math.exp(-((r.z - dz) ** 2) / 0.12)); } r.o.position.y = r.y - 0.07 * d; }
+    });
+  }
+  ride(o, ls, sp, dt) {                                    // le véhicule suit le câble et se balance (freinage, pylône)
+    const P = this.phys; if (!P.on) return;
+    o.g.position.y += this.defl(ls.side, ls.s);
+    const i = this.spanOf(ls.s), h = Math.min(dt, 0.08);
+    if (i >= 0 && o.spanI >= 0 && i !== o.spanI) {          // passage d'un pylône : secousse
+      o.pw += 0.06 * Math.sign(sp); const k = ls.side > 0 ? 0 : 1; P.vv[k][i] += 0.6 * P.mass; if (o.spanI < P.n) P.vv[k][o.spanI] -= 0.7 * P.mass;
+    }
+    o.spanI = i;
+    o.pw += (-3.2 * o.pa - 0.6 * o.pw + (P.acc || 0) * 0.11) * h; o.pa = Math.max(-0.22, Math.min(0.22, o.pa + o.pw * h));
+    const free = Math.min(1, Math.max(0, Math.min(ls.s, this.L - ls.s) - this.flatS) / 12);   // en gare, guidé : pas de balancement
+    o.g.rotateX(o.pa * free);
   }
 
   /* le vent fait tanguer les sièges et cabines (balancement autour du câble) */
@@ -862,9 +949,10 @@ export class Lift {
       pg = this.pyl[Math.floor(this.pyl.length / 2)]; let bd = 1e9;
       for (let i = 1; i < n - 1; i++) { const d = Math.hypot(this.line[i].x - pg.position.x, this.line[i].z - pg.position.z); if (d < bd) { bd = d; jb = i; } }
     }
-    const W = 14, cab = this.cables.map((c) => ({ c, pts: c.pts.map((p) => p.clone()), vy: c.pts.map(() => 0), mesh: null }));
+    const W = this.T.s3 ? 14 : 28, cab = this.cables.map((c) => ({ c, pts: c.pts.map((p) => p.clone()), vy: c.pts.map(() => 0), mesh: null }));
     for (const b of cab) { b.c.mesh.visible = false; b.mesh = new THREE.Mesh(b.c.mesh.geometry, b.c.m); b.mesh.castShadow = true; this.group.add(b.mesh); }
     const sb = this.cum[jb], span = (this.L / n) * W;
+    if (this.phys) this.phys.on = false;
     this.brk = { t: 0, pg, jb, W, dir: Math.random() < 0.5 ? -1 : 1, rot: 0, w: 0, cab, settled: false, hit: false, snap: false };
     for (const o of this.veh) {
       if (o.st && o.st !== "line") continue; const arc = Math.PI * this.r; let s = null;
