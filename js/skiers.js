@@ -1,4 +1,3 @@
-
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { propParts, POLE } from "./props.js";
@@ -189,13 +188,21 @@ export class Skiers {
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
     this.summer = false; this.dark = false; this.bonus = 1;
     this.sched = { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1], day: 0 };     // horaires du domaine (modifiés depuis la tablette)
+    this.kit = []; this.frames = new Map();
     this.geo = JACKETS.map((j, i) => {                                // silhouettes issues des modèles 3D : couleurs de veste, casque, skis et vélo variées
       const n = JACKETS.length, h = JACKETS[(i + 3) % n], k = { pants: [0x1d2433, 0x23272e, 0x2b3a55, 0x3a2f2a][i % 4], lens: [0xf2a11c, 0x1ad9f2, 0xc24bd6, 0x2b3038][(i + 1) % 4], bag: i % 3 === 0, jacket: j, helmet: h, ski: SKI_COL[i % SKI_COL.length], pack: JACKETS[(i + 5) % n], frame: JACKETS[(i + 5) % n], fork: JACKETS[(i + 2) % n], rim: SKI_COL[(i + 3) % SKI_COL.length] };
+      this.kit[i] = k;
       return { stand: skierGeo("stand", k), walk: skierGeo("stand", { ...k, noSki: true, carry: true }), seat: skierGeo("seat", k), bike: skierGeo("bike", { ...k, summer: true }), seatS: skierGeo("seat", { ...k, summer: true }),
         lo: { stand: skierGeo("stand", { ...k, low: true }), walk: skierGeo("stand", { ...k, low: true, noSki: true, carry: true }), seat: skierGeo("seat", { ...k, low: true }) } };
     });
   }
-  geoFor(s, seated) { const G = this.geo[s.ji], g = s.far ? { ...G, ...G.lo } : G; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
+  frame(ji, carry, low, n) {                                  // poses de marche, créées au besoin
+    const key = `${ji}${carry ? "c" : ""}${low ? "l" : ""}${n}`; let g = this.frames.get(key);
+    if (!g) this.frames.set(key, (g = skierGeo("stand", { ...this.kit[ji], low, step: n, ...(carry ? { noSki: true, carry: true } : {}) })));
+    return g;
+  }
+  geoFor(s, seated) {
+    if (!seated && !this.summer && s.gait != null) return this.frame(s.ji, !!s.walk, !!s.far, s.gait); const G = this.geo[s.ji], g = s.far ? { ...G, ...G.lo } : G; return this.summer ? (seated ? g.seatS : g.bike) : seated ? g.seat : s.walk ? g.walk : g.stand; }
   setSeason(summer) { this.summer = summer; for (const s of this.list) s.m.geometry = this.geoFor(s, s.seated); }
   get openToday() { return !!this.sched.days[this.sched.day % 7]; }
   /* rupture d'une remontée : les passagers tombent et deviennent blessés au sol */
@@ -210,7 +217,7 @@ export class Skiers {
     return n;
   }
   clear() { for (const s of this.list) this.group.remove(s.m); this.list = []; this.queues.clear(); this.acc = 0; }
-  dispose() { this.clear(); this.geo.forEach(({ lo, ...g }) => [...Object.values(g), ...Object.values(lo)].forEach((x) => x.dispose())); this.mat.dispose(); }
+  dispose() { this.clear(); this.geo.forEach(({ lo, ...g }) => [...Object.values(g), ...Object.values(lo)].forEach((x) => x.dispose())); this.mat.dispose(); this.frames.forEach((g) => g.dispose()); this.frames.clear(); }
   get count() { return this.list.length; }
   byLevel() { const r = [0, 0, 0, 0]; this.list.forEach((s) => r[s.skill]++); return r; }
   queued(l) { return this.queues.get(l)?.length || 0; }
@@ -286,8 +293,8 @@ export class Skiers {
   }
 
   slot(l, i, out) {                                           // place dans la file d'attente
-    const col = i % 5, row = Math.floor(i / 5), f = l.fwd, p = l.perp;
-    out.x = l.A.x - f.x * (4.5 + row * 1.2) + p.x * (col - 2) * 1.0; out.z = l.A.z - f.z * (4.5 + row * 1.2) + p.z * (col - 2) * 1.0;
+    const col = i % 5, row = Math.floor(i / 5), f = l.fwd, p = l.perp, q0 = l.queueStart || 4.5;
+    out.x = l.A.x - f.x * (q0 + row * 1.2) + p.x * (col - 2) * 1.0; out.z = l.A.z - f.z * (q0 + row * 1.2) + p.z * (col - 2) * 1.0;
     return out;
   }
   move(s, tx, tz, sp, dt) {                                    // déplacement vers (tx,tz) ; renvoie la distance restante
@@ -382,7 +389,7 @@ export class Skiers {
         o.pax = o.pax || [];
         const take = [];
         for (const s of q) { if (take.length + o.pax.length >= n) break; if (s.ready) take.push(s); else break; }
-        take.forEach((s) => { q.splice(q.indexOf(s), 1); s.st = "board"; s.t = 0; s.veh = o; s.seatN = n; s.seatI = o.pax.length; s.side = 0; s.sx = s.x; s.sy = s.y; s.sz = s.z; s.lift = l; o.pax.push(s); });
+        take.forEach((s) => { l.openGate?.((s.x - l.A.x) * l.perp.x + (s.z - l.A.z) * l.perp.z); q.splice(q.indexOf(s), 1); s.st = "board"; s.t = 0; s.veh = o; s.seatN = n; s.seatI = o.pax.length; s.side = 0; s.sx = s.x; s.sy = s.y; s.sz = s.z; s.lift = l; o.pax.push(s); });
       }
     }
   }
@@ -469,11 +476,17 @@ export class Skiers {
         }
       }
       /* affichage */
+      const moved = Math.hypot(s.x - (s.px ?? s.x), s.z - (s.pz ?? s.z)); s.px = s.x; s.pz = s.z;
+      const afoot = s.st === "go" || s.st === "queue" || s.st === "leave" || s.st === "tobus" || s.st === "board" || s.st === "exit";
+      const dest = s.st === "go" ? s.goal?.lift : s.st === "queue" ? s.lift : null;
+      if (s.st === "go" || s.st === "queue") this.pose(s, false, !!dest && !!cabOf(dest, null));          // vers une cabine : skis à la main
+      if (afoot && !s.seated && moved > dt * 0.4) { s.stride = (s.stride || 0) + Math.min(moved, 0.4) * 2.7; s.gait = Math.floor(s.stride) % 4; } else s.gait = null;
       const aboard = (s.st === "ride" || (s.st === "exit" && s.t < 0)) && s.veh && cabOf(s.lift, s.veh);
       const e = this.eye, far = !!e && (e.x - s.x) ** 2 + (e.y - s.y) ** 2 + (e.z - s.z) ** 2 > 1300;   // loin : modèle allégé, sans ombre
       if (far !== !!s.far) { s.far = far; m.geometry = this.geoFor(s, s.seated); m.castShadow = !far; }
+      const want = this.geoFor(s, s.seated); if (m.geometry !== want) m.geometry = want;
       m.visible = !aboard || !far || s.veh.open > 0.2;             // cabines vitrées : on voit les passagers de près, portes fermées aussi
-      m.position.set(s.x, s.y, s.z);
+      m.position.set(s.x, s.y + (s.gait != null ? (s.gait % 2) * 0.035 : 0), s.z);
       if (s.st === "ride" && s.veh) { if (s.seated) m.quaternion.copy(s.veh.g.quaternion); else m.rotation.set(0, s.lift.yaw, 0); }
       else if ((s.st === "board" || s.st === "exit") && s.seated && s.veh) m.quaternion.copy(s.veh.g.quaternion);
       else if (s.st === "down" || s.st === "carried") { _e.set(-1.5, s.yaw, 0, "YXZ"); m.quaternion.setFromEuler(_e); m.position.y += 0.22; }
