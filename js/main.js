@@ -1,4 +1,3 @@
-
 import { Fleet, makeBuilding, isBuilding, BUILDINGS } from "./fleet.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -342,32 +341,57 @@ function toggle(el) {
   closeAll();
   if (!was) { el.classList.remove("hidden"); document.exitPointerLock?.(); keys.clear(); if (el.id === "tablet") showView("home"); }
 }
-function enterFps() {
-  mode = "fps";
-  const t = controls.target;
+let landing = false, roof = null, dive = null;
+function enterFps(at) {
+  mode = "fps"; landing = false;
+  const t = at || controls.target, from = camera.position.clone();
   player.x = t.x; player.z = t.z;
   camera.getWorldDirection(dirV);
   player.yaw = Math.atan2(-dirV.x, -dirV.z); player.pitch = 0;
   camera.rotation.order = "YXZ";
   camera.position.set(player.x, height(player.x, player.z) + 1.7, player.z);
+  dive = at ? { from, to: camera.position.clone(), t: 0 } : null; if (dive) camera.position.copy(from);     // descente animée vers l'endroit choisi
   controls.enabled = false;
   canvas.requestPointerLock?.();
 }
 function exitFps() {
   camera.fov = 55; camera.updateProjectionMatrix(); ski.roll = 0; ski.tuck = 0;
-  mode = "orbit"; ride = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false; bikeRig.visible = false;
+  mode = "orbit"; ride = null; roof = null; dive = null; closeConsole(false); vel.x = vel.z = 0; skiRig.visible = false; bikeRig.visible = false;
   document.exitPointerLock?.();
   const g = height(player.x, player.z);
   controls.enabled = true;
   controls.target.set(player.x, g, player.z);
   camera.position.set(player.x + 35, g + 28, player.z + 35);
 }
-const toggleCam = () => { if (!playing) return; closeAll(); mode === "orbit" ? enterFps() : exitFps(); };
+const toggleCam = () => {
+  if (!playing) return; closeAll();
+  if (mode !== "orbit") return exitFps();
+  if (landing) return enterFps();                       // 2e appui : on atterrit au centre de la vue
+  landing = true; toast("👣 Touche l'endroit où tu veux atterrir.");
+};
+/* échelle de gare : monter sur la passerelle technique, ou redescendre */
+const _lv = new THREE.Vector3();
+function nearLadder() {
+  if (mode !== "fps" || ride) return null;
+  if (roof) return roof;
+  for (const l of lifts) for (const c of l.climbs || []) { c.n.localToWorld(_lv.copy(c.foot)); if (Math.hypot(player.x - _lv.x, player.z - _lv.z) < 2.6) return c; }
+  return null;
+}
+function climb(c) {
+  const up = roof !== c, p = up ? c.top : c.foot; c.n.updateWorldMatrix(true, false); c.n.localToWorld(_lv.copy(p));
+  player.x = _lv.x; player.z = _lv.z; roof = up ? c : null; skis = false; player.pitch = up ? -0.4 : 0; if (up) { c.n.localToWorld(_lv.set(0, c.y, 0)); player.yaw = Math.atan2(player.x - _lv.x, player.z - _lv.z); } vel.x = vel.z = 0;
+  toast(up ? "🪜 Tu es sur la passerelle : regarde la mécanique. Rappuie pour redescendre." : "Tu es redescendu.");
+}
 /* Physique du ski : gravité le long de la pente, carres (la vitesse latérale s'efface),
    chasse-neige (S), position de recherche de vitesse (Maj), poussée des bâtons (Z) et virages (Q/D ou souris). */
 const ski = { v: 0, roll: 0, tuck: 0, dist: 0 };
 const skiKmh = () => Math.round(Math.hypot(vel.x, vel.z) * 3.6);
 function walk(dt) {
+  if (dive) {
+    dive.t = Math.min(1, dive.t + dt / 1.4); const e = dive.t * dive.t * (3 - 2 * dive.t);
+    camera.position.lerpVectors(dive.from, dive.to, e); camera.rotation.set(-0.7 * (1 - e), player.yaw, 0, "YXZ");
+    if (dive.t >= 1) dive = null; return;
+  }
   const run = kd("run");
   const f = Math.max(-1, Math.min(1, axF() + joy.y));
   const r = Math.max(-1, Math.min(1, axR() + joy.x));
@@ -400,7 +424,14 @@ function walk(dt) {
     dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp; dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp; }
   player.x = Math.max(-LIM, Math.min(LIM, player.x + dx * dt));
   player.z = Math.max(-LIM, Math.min(LIM, player.z + dz * dt));
-  const eyeH = (skis && season === "ete" ? 1.5 : 1.7) - 0.45 * ski.tuck, gy = height(player.x, player.z) + eyeH;
+  const eyeH = roof ? 1 : (skis && season === "ete" ? 1.5 : 1.7) - 0.45 * ski.tuck; let gy = height(player.x, player.z) + eyeH;
+  if (roof) {                                             // on reste sur la passerelle
+    if (!roof.n.parent || !lifts.some((l) => l.climbs?.includes(roof))) roof = null;
+    else {
+      roof.n.worldToLocal(_lv.set(player.x, 0, player.z)); _lv.x = Math.max(roof.x0, Math.min(roof.x1, _lv.x)); _lv.z = Math.max(roof.z0, Math.min(roof.z1, _lv.z)); _lv.y = roof.y;
+      roof.n.localToWorld(_lv); player.x = _lv.x; player.z = _lv.z; gy = _lv.y + eyeH;
+    }
+  }
   camera.position.set(player.x, camera.position.y + (gy - camera.position.y) * Math.min(1, dt * 12), player.z);
   ski.roll += (-turnLean * Math.min(0.12, ski.v * 0.006) - ski.roll) * Math.min(1, dt * 5);
   camera.rotation.set(player.pitch, player.yaw, ski.roll, "YXZ");
@@ -577,7 +608,7 @@ function touchUI(nearCon, nearSta) {                      // montre seulement le
   const show = (id, v) => $(id).classList.toggle("hidden", !v);
   $("joy").classList.toggle("hidden", !free || !!ride || !!selected);
   show("tb-cam", free && !building); show("tb-up", free && !fps); show("tb-dn", free && !fps);
-  show("tb-k", free && fps && !ride); show("tb-e", fps && (consoleOpen || !!nearCon)); show("tb-b", free && fps && !ride && !!nearSta);
+  show("tb-k", free && fps && !ride); const lad = fps && !!nearLadder(); show("tb-e", fps && (consoleOpen || !!nearCon || lad)); $("tb-e").textContent = lad ? "🪜" : "🎛"; show("tb-b", free && fps && !ride && !!nearSta);
   show("tb-x", building); show("tb-r", !!ebuild);
   $("tb-cam").textContent = fps ? "🦅" : "👣";
 }
@@ -865,6 +896,7 @@ canvas.addEventListener("pointermove", (e) => {
 canvas.addEventListener("pointerup", (e) => {
   if (!down || down.b !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   if (!playing || mode === "fps" || overlayOpen()) return;
+  if (landing && !build && !pbuild && !ebuild) { const h = pick(e, [terrain])[0]; if (h) enterFps(h.point); return; }
   if (bull) { if (ebuild || pbuild || build) setBull(false); else { dozer(e); return; } }
   if (ebuild) {
     const h = pick(e, [terrain])[0]; if (!h) return;
@@ -1161,6 +1193,7 @@ const SKI_KINDS = ["chair", "surface", "belt"];
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 function toggleSkis() {
   if (mode !== "fps") return toast("Passe en vue à pied (C) pour enfiler tes skis.");
+  if (roof) return toast("Redescends d'abord par l'échelle.");
   if (ride) return toast("Impossible de changer de matériel à bord.");
   skis = !skis; vel.x = vel.z = 0;                                          // « skis » = équipement enfilé : skis en hiver, vélo en été
   if (season === "ete") return toast(skis ? "Vélo enfourché : Z pédaler · Q/D tourner · S freiner · Maj sprint." : "Vélo rangé.");
@@ -1198,6 +1231,7 @@ function onE() {
   if (mode !== "fps" || ride) return;
   if (consoleOpen) return closeConsole();
   if (overlayOpen()) return;
+  const lad = nearLadder(); if (lad) return climb(lad);
   const { con, cpos } = nearby();
   if (con) {
     openConsole(con);                                 // la caméra se tourne vers le pupitre
@@ -1208,6 +1242,7 @@ function onE() {
 }
 function tryBoard() {
   if (mode !== "fps" || ride || overlayOpen()) return;
+  if (roof) return toast("Redescends d'abord par l'échelle.");
   const { st } = nearby();
   if (!st) return toast("Va dans la gare de départ d'une remontée pour embarquer.");
   if (SKI_KINDS.includes(st.T.kind) && !st.T.mix && !skis) return toast(season === "ete" ? "Enfourche d'abord ton vélo (K)." : "Enfile d'abord tes skis (K).");
@@ -1241,6 +1276,7 @@ function updatePrompt() {
     if (!build && !ride && !consoleOpen && !overlayOpen()) {
       const { con, st: sta } = nearby(), parts = [];
       if (con) parts.push(`${TOUCH ? "🎛 Pupitre" : "E : pupitre de commande"} ${con.name}`);
+      if (nearLadder()) parts.push(TOUCH ? (roof ? "🪜 Redescendre" : "🪜 Monter voir la mécanique") : "E : échelle");
       if (sta) parts.push(SKI_KINDS.includes(sta.T.kind) && !sta.T.mix && !skis ? (season === "ete" ? (TOUCH ? "🚲 Enfourche ton vélo" : "K : enfourcher le vélo") : TOUCH ? "⛷ Enfile tes skis" : "K : enfiler les skis") : `${TOUCH ? "🚡 Embarquer" : "B : embarquer"} (${sta.name})`);
       t = parts.join("   ·   ");
     }
