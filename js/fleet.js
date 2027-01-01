@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { bodyGeo } from "./skiers.js";
+import { skierGeo } from "./skiermodels.js";
+import { bloc, pignon, lisser } from "./matieres.js";
 import { VEH } from "./vehicles.js";
 
 /* Flotte : entrepôt (camions de chantier), garage (dameuses), poste de secours (motoneige + 2 secouristes).
@@ -43,32 +44,54 @@ export const BUILDINGS = {
   poste: { label: "Poste de secours", w: 13, d: 8, h: 3.8, slots: [[3.4, 0.4]], sign: "SECOURS", wall: 0xf4f7fb, roof: 0xb02a30, trim: 0xd8323b },
 };
 export const isBuilding = (t) => t in BUILDINGS;
-function shell(g, B) {
-  const { w, d, h } = B, t = 0.4;
-  box(g, w + 0.8, 0.3, d + 1.4, 0x8d95a3, 0, -0.15, 0.4);                                   // dalle
-  box(g, w, h, t, B.wall, 0, h / 2, -d / 2); box(g, t, h, d, B.wall, -w / 2, h / 2, 0); box(g, t, h, d, B.wall, w / 2, h / 2, 0);
-  const roof = box(g, w + 1.4, 0.45, d + 2.2, B.roof, 0, h + 0.25, 0.6); roof.rotation.x = 0.05;
-  box(g, w, 1.0, 0.5, B.trim, 0, h - 0.5, d / 2);                                              // linteau
-  const s = label(B.sign, 6.5, 0.8, "#0f2a5c"); s.position.set(0, h - 0.5, d / 2 + 0.27); g.add(s);
+/* grand hangar : structure acier, murs en tôle ou en bois, toit à deux pentes, fenêtres, porte roulante */
+function shell(g, B, kind, wall) {
+  const { w, d, h } = B, t = 0.3, rise = 1.7, half = (w + 1.4) / 2, ang = Math.atan2(rise, half), slant = Math.hypot(half, rise);
+  const frame = kind === "bois" ? "bois" : "acier", fc = kind === "bois" ? 0x7a4d2a : 0x6c7686;
+  bloc(g, w + 0.8, 0.3, d + 1.4, "beton", 0x9aa1ad, 0, -0.15, 0.4);                                   // dalle
+  bloc(g, w, h, t, kind, wall, 0, h / 2, -d / 2); bloc(g, t, h, d, kind, wall, -w / 2, h / 2, 0); bloc(g, t, h, d, kind, wall, w / 2, h / 2, 0);
+  for (const x of [-w / 2, w / 2]) {
+    bloc(g, t + 0.12, 0.7, d + 0.1, "beton", 0x8b919c, x, 0.35, 0);                                   // soubassement
+    for (const z of [-d / 2, -d / 6, d / 6, d / 2]) bloc(g, 0.52, h + 0.1, 0.32, frame, fc, x, h / 2, z);   // poteaux porteurs
+    for (const z of [-d / 3, 0, d / 3]) { const v = box(g, 0.08, 1.0, 1.7, 0, 0, 0, 0, glass()); v.position.set(x + Math.sign(x) * 0.18, h - 1.5, z); for (const dz of [-0.9, 0, 0.9]) bloc(g, 0.1, 1.15, 0.08, "acier", 0x2a2f38, x + Math.sign(x) * 0.2, h - 1.5, z + dz); bloc(g, 0.14, 0.1, 1.95, "acier", 0x2a2f38, x + Math.sign(x) * 0.22, h - 2.1, z); }
+  }
+  for (const s of [-1, 1]) {                                                                          // toit bac acier, rives et gouttières
+    bloc(g, slant, 0.14, d + 2.2, "toit", B.roof, s * half / 2, h + rise / 2 + 0.16, 0.6, -s * ang);
+    bloc(g, 0.22, 0.2, d + 2.3, "acier", 0x39404c, s * half, h + 0.06, 0.6);
+    for (const z of [-d / 2 - 0.5, d / 2 + 1.7]) bloc(g, slant, 0.28, 0.12, frame, fc, s * half / 2, h + rise / 2 + 0.06, z, -s * ang);
+    cyl(g, 0.07, h, 0x39404c, s * (w / 2 + 0.3), h / 2, -d / 2 - 0.1, "y");                            // descente d'eau
+  }
+  bloc(g, 0.5, 0.18, d + 2.3, "acier", 0x39404c, 0, h + rise + 0.24, 0.6);                             // faîtage
+  const pw = w + 0.3, ph = rise * (pw / 2) / half;
+  pignon(g, pw, ph, kind, wall, 0, h, -d / 2); pignon(g, pw, ph, kind, wall, 0, h, d / 2);
+  for (const z of [-d / 4, d / 4]) { bloc(g, w, 0.16, 0.14, frame, fc, 0, h - 0.08, z); bloc(g, 0.14, ph, 0.12, frame, fc, 0, h + ph / 2 - 0.1, z); }   // charpente
+  bloc(g, w, 1.0, 0.4, "acier", B.trim, 0, h - 0.5, d / 2);                                            // linteau
+  cyl(g, 0.24, w - 0.6, 0x8a93a3, 0, h - 1.15, d / 2 - 0.05, "x");                                     // porte roulante enroulée
+  for (const x of [-w / 2 + 0.25, w / 2 - 0.25]) bloc(g, 0.16, h - 1, 0.16, "acier", 0x59616f, x, (h - 1) / 2, d / 2 + 0.05);   // rails
+  const s = label(B.sign, 6.5, 0.8, "#0f2a5c"); s.position.set(0, h - 0.5, d / 2 + 0.23); g.add(s);
 }
 function interiorLights(g, B) { const l = new THREE.PointLight(0xfff0d0, 0, 14, 1.5); l.position.set(0, B.h - 0.8, 0); g.add(l); return l; }
 export function makeBuilding(type) {
   const B = BUILDINGS[type], g = new THREE.Group(), { w, d, h } = B;
   if (type === "poste") {
-    box(g, w + 0.8, 0.3, d + 1.4, 0x8d95a3, 0, -0.15, 0.4);
-    box(g, w, h, 0.4, B.wall, 0, h / 2, -d / 2); box(g, 0.4, h, d, B.wall, -w / 2, h / 2, 0); box(g, 0.4, h, d, B.wall, w / 2, h / 2, 0);
-    box(g, 0.4, h, d, B.wall, 0.2, h / 2, 0);                                                  // cloison : local à gauche, garage à motoneige à droite
-    box(g, w / 2 - 0.2, h, 0.4, B.wall, -w / 4 - 0.1, h / 2, d / 2);                           // façade fermée côté local
-    const door = box(g, 1.3, 2.4, 0.12, 0x8a5a2b, -1.0, 1.2, d / 2 + 0.22); door.castShadow = false;
+    const W = 0xcf9a66;                                                                          // chalet en bois
+    bloc(g, w + 0.8, 0.3, d + 1.4, "beton", 0x9aa1ad, 0, -0.15, 0.4);
+    bloc(g, w, h, 0.4, "bois", W, 0, h / 2, -d / 2); bloc(g, 0.4, h, d, "bois", W, -w / 2, h / 2, 0); bloc(g, 0.4, h, d, "bois", W, w / 2, h / 2, 0);
+    bloc(g, 0.4, h, d, "bois", W, 0.2, h / 2, 0);                                                  // cloison : local à gauche, garage à motoneige à droite
+    bloc(g, w / 2 - 0.2, h, 0.4, "bois", W, -w / 4 - 0.1, h / 2, d / 2);
+    for (const x of [-w / 2, 0.2, w / 2]) for (const z of [-d / 2, d / 2]) bloc(g, 0.55, h + 0.1, 0.55, "bois", 0x7a4d2a, x, h / 2, z);                         // façade fermée côté local
+    bloc(g, 1.3, 2.4, 0.12, "bois", 0x8a5a2b, -1.0, 1.2, d / 2 + 0.22);
     for (const x of [-4.2, -2.6]) { const win = box(g, 1.1, 1.0, 0.1, 0, 0, 0, 0, glass()); win.position.set(x, 1.9, d / 2 + 0.22); }
-    const roof = box(g, w + 1.4, 0.45, d + 2.2, B.roof, 0, h + 0.25, 0.6); roof.rotation.x = 0.05;
-    box(g, w / 2, 0.9, 0.5, B.trim, w / 4, h - 0.45, d / 2);                                   // linteau de la baie
+    const half = (w + 1.4) / 2, rise = 1.5, ang = Math.atan2(rise, half);
+    for (const s of [-1, 1]) bloc(g, Math.hypot(half, rise), 0.18, d + 2.2, "toit", B.roof, s * half / 2, h + rise / 2 + 0.16, 0.6, -s * ang);
+    for (const z of [-d / 2, d / 2]) pignon(g, w + 0.3, rise * ((w + 0.3) / 2) / half, "bois", W, 0, h, z);
+    bloc(g, w / 2, 0.9, 0.5, "bois", B.trim, w / 4, h - 0.45, d / 2);                                   // linteau de la baie
     const c = cross(2.2); c.position.set(-3.2, 3.0, d / 2 + 0.28); g.add(c);
     const s = label("SECOURS", 3.8, 0.7, "#d8323b"); s.position.set(3.4, h - 0.45, d / 2 + 0.28); g.add(s);
     box(g, 2.6, 0.12, 1.4, 0xe8821a, -3.4, 0.7, d / 2 + 1.4);                                  // banc devant le poste
-  } else shell(g, B);
+  } else if (type === "garage") shell(g, B, "bois", 0xc4905c); else shell(g, B, "metal", 0xc9d2de);
   if (type === "entrepot") {                                                                    // piles de palettes, cônes et rayonnages
-    box(g, 0.3, B.h - 0.5, 0.3, 0x5b6270, 0, (B.h - 0.5) / 2, d / 2 - 0.1);                    // pilier central entre les deux baies
+    bloc(g, 0.3, B.h - 0.5, 0.3, "acier", 0x6c7686, 0, (B.h - 0.5) / 2, d / 2 - 0.1);                    // pilier central entre les deux baies
     for (let i = 0; i < 3; i++) box(g, 1.2, 0.5, 1.2, 0xc99a5b, -6.2, 0.3 + i * 0.5, -3.6 + i * 0.2);
     for (let i = 0; i < 5; i++) { const c = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 10), mat(0xe8821a)); c.position.set(6.2, 0.35, -3.6 + i * 0.7); g.add(c); }
   }
@@ -87,11 +110,12 @@ function wheel(p, r, wdt, x, y, z) {
 }
 /* Véhicules : modèles de l'utilisateur (vehicles.js). Chaque matériau devient un maillage ; gyrophares et phares restent pilotables. */
 const vGeo = {};
+const dark = (c) => { const k = new THREE.Color(c); return k.r + k.g + k.b < 0.12; };   // chenilles, pneus : mats
 function fromModel(name) {
   const g = new THREE.Group(), U = { wheels: [], beacons: [], lights: [] };
   for (const d of VEH[name]) {
-    const geo = (vGeo[name + d.m] ||= (() => { const q = new THREE.BufferGeometry(); q.setAttribute("position", new THREE.Float32BufferAttribute(d.p, 3)); q.computeVertexNormals(); return q; })());
-    const glassy = d.m === "Mat_Glass", mt = new THREE.MeshStandardMaterial({ color: d.c, roughness: glassy ? 0.15 : 0.6, metalness: /Metal/.test(d.m) ? 0.5 : glassy ? 0.3 : 0.05, transparent: glassy, opacity: glassy ? 0.7 : 1 });
+    const geo = (vGeo[name + d.m] ||= (() => { const q = new THREE.BufferGeometry(); q.setAttribute("position", new THREE.Float32BufferAttribute(d.p, 3)); return lisser(q); })());
+    const glassy = d.m === "Mat_Glass", mt = new THREE.MeshStandardMaterial({ color: d.c, roughness: glassy ? 0.06 : dark(d.c) ? 0.7 : /Metal/.test(d.m) ? 0.28 : 0.3, metalness: glassy ? 0.5 : dark(d.c) ? 0.25 : /Metal/.test(d.m) ? 0.75 : 0.45, transparent: glassy, opacity: glassy ? 0.7 : 1 });
     if (d.e) { mt.emissive = new THREE.Color(d.e); mt.emissiveIntensity = 0.2; }
     const o = new THREE.Mesh(geo, mt); o.castShadow = !glassy; o.receiveShadow = true; g.add(o);
     if (d.m === "Mat_Beacon") U.beacons.push(o); if (d.m === "Mat_Headlight") U.lights.push(o);
@@ -113,9 +137,9 @@ function makeSled() {
 const staffGeo = {};
 function makeStaff(seated) {
   const k = seated ? "s" : "n";
-  staffGeo[k] ||= bodyGeo(0xd8323b, seated, 0xf4f7fb, true);
-  const m = new THREE.Mesh(staffGeo[k], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })); m.castShadow = true;
-  const c = cross(0.34, "#fff"); c.position.set(0, seated ? 0.92 : 1.15, 0.16); m.add(c); const c2 = c.clone(); c2.position.z = -0.16; c2.rotation.y = PI; m.add(c2);
+  staffGeo[k] ||= skierGeo(seated ? "seat" : "stand", { jacket: 0xd8323b, helmet: 0xf4f7fb, pants: 0x1d2433, lens: 0xf2a11c, ski: 0x23272e, bag: true, noSki: true });
+  const m = new THREE.Mesh(staffGeo[k], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })); m.castShadow = true;
+  const c = cross(0.34, "#fff"); c.position.set(0, seated ? 0.92 : 1.24, seated ? 0.17 : 0.19); m.add(c); const c2 = c.clone(); c2.position.z = -c.position.z; c2.rotation.y = PI; m.add(c2);
   return m;
 }
 
@@ -204,7 +228,7 @@ export class Fleet {
   job(x, z, o = {}) { if (!this.buildings.some((b) => b.type === "entrepot")) return false; this.jobs.push({ x, z, id: Math.random(), until: o.until, name: o.name }); return true; }
   reset() { if (this.heli) { this.heli.state = "idle"; this.heli.g.visible = false; this.heli.v = null; this.heli.cd = 20; } this.jobs = []; this.groomQ = []; this.alerts = []; for (const s of [...this.sites]) this.endSite(s); for (const b of this.buildings) for (const v of b.veh) { v.job = null; v.piste = null; } }
   groom(p) {
-    if (this.summer) return "Pas de neige en été : les dameuses restent au garage.";
+    if (this.summer && !this.hasSnow?.(p)) return "Pas de neige sur cette piste : lance des canons avant de damer.";
     if (!this.buildings.some((b) => b.type === "garage")) return "Construis d'abord un garage de dameuses (application Équipements).";
     if (this.groomQ.includes(p) || this.buildings.some((b) => b.veh.some((v) => v.piste === p && v.state !== "park"))) return "Cette piste est déjà en cours de damage.";
     this.groomQ.push(p); return null;
@@ -291,7 +315,7 @@ export class Fleet {
       if (v.state !== "park") continue;
       if (v.kind === "truck" && this.jobs.length) { const j = this.jobs.shift(); v.job = j; v.state = "out"; v.site = null; }
       else if (v.kind === "truck" && this.patrolT <= 0) { this.patrolT = 55 + Math.random() * 60; const a = Math.random() * 6.28, r = 40 + Math.random() * 60; v.job = { x: b.x + Math.sin(a) * r, z: b.z + Math.cos(a) * r, patrol: true }; v.state = "out"; }
-      else if (v.kind === "groomer" && this.groomQ.length && !this.summer) { v.piste = this.groomQ.shift(); v.state = "out"; v.d = 0; v.piste.gprog = 0; v.piste.groom = 1; }
+      else if (v.kind === "groomer" && this.groomQ.length) { v.piste = this.groomQ.shift(); v.state = "out"; v.d = 0; v.piste.gprog = 0; v.piste.groom = 1; }
       else if (v.kind === "mobile") {
         this.alerts = this.alerts.filter((s) => this.getSkiers().list.includes(s) && s.st === "down");
         const a = this.alerts.find((s) => !s.taken);
@@ -311,7 +335,7 @@ export class Fleet {
     for (const p of this.getPistes()) {
       const active = this.buildings.some((b) => b.veh.some((v) => v.piste === p && v.state !== "park"));
       if (!active && p.gprog >= 1) p.groom = Math.max(0, p.groom - dt / 420);
-      p.setGroom(p.groom || 0, p.gprog || 0, !this.summer);
+      p.setGroom(p.groom || 0, p.gprog || 0, !this.summer || !!this.hasSnow?.(p));
     }
   }
   lights(v, on) { for (const l of v.m.userData.lights || []) l.material.emissiveIntensity = on ? 2.2 : 0.2; }
