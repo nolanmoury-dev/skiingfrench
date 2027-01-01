@@ -60,7 +60,7 @@ function pmesh(set, name, m, centered) {
   if (centered) o.position.copy(p.c); o.castShadow = true; return o;
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
-const SHELL = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
+const SHELL = new THREE.MeshStandardMaterial({ emissive: 0x0b0e13, vertexColors: true, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
 const SHELL_GLASS = new THREE.MeshStandardMaterial({ color: 0x5f86ad, metalness: 0.6, roughness: 0.1, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false });
 const quadGeo = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(12, 2)); g.computeVertexNormals(); return g; };
 /* ---- Pylône de télésiège réaliste : un seul maillage fusionné (couleurs par sommet) + galets qui tournent ---- */
@@ -404,7 +404,7 @@ export class Lift {
     n.add(own(pmesh(set, deb ? "GareDebrayable_Quai" : "GareFixe_Quai", PM.concrete)));
     if (deb) this.shell(n, P, Z, own);
     else n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.95, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.77, 0));        // toit au-dessus du câble
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, 5.75, 0.3, PM.steel, sx * P, 2.87, sz * (Z - 0.4))));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, deb ? 5.5 : 5.75, 0.3, PM.steel, sx * P, deb ? 2.75 : 2.87, sz * (Z - 0.4))));
     if (deb) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
       const o = pmesh(set, nm, PM.rubber, true); o.position.x = (nm.includes("_L_") ? -1 : 1) * R0; n.add(o);     // pneus sous les pinces : leur vitesse = celle du véhicule en gare
       this.spin.push({ o, a: "x", k: 0.16 / (0.24 * sc) });
@@ -417,49 +417,113 @@ export class Lift {
   }
 
   shell(n, P, Z, own) {
-    const wood = this.T.kind === "cabin", W = P + 0.55, N = 20, y0 = 5.05, H = 2.35, L = Z + 0.3;
-    const prof = (t, k = 1) => { const c = Math.cos(t), s = Math.sin(t); return [Math.sign(c) * Math.pow(Math.abs(c), 0.55) * W * k, y0 + Math.pow(Math.max(0, s), 0.65) * H * k]; };
-    const add = (pos, col, m, pick) => {
-      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
-      if (col) { const c = new THREE.Color(col), a = []; for (let i = 0; i < pos.length; i += 3) a.push(c.r, c.g, c.b); g.setAttribute("color", new THREE.Float32BufferAttribute(a, 3)); }
-      const o = new THREE.Mesh(g, m); o.castShadow = m !== SHELL_GLASS; this.own.push(g); n.add(pick ? own(o) : o); return o;
-    };
-    const parts = [];
-    const strip = (a, b, z0, z1, col, k = 1) => { const [x0, ya] = prof(a, k), [x1, yb] = prof(b, k); parts.push({ g: quadGeo([x0, ya, z0], [x1, yb, z0], [x1, yb, z1], [x0, ya, z1]), col }); };
-    const bands = 9;                                     // lames du capot, deux teintes, avec joints sombres
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * Math.PI, b = ((i + 1) / N) * Math.PI, top = i >= 7 && i < 13;
-      for (let j = 0; j < bands; j++) {
-        const z0 = -L + (2 * L * j) / bands, z1 = -L + (2 * L * (j + 1)) / bands - 0.04;
-        strip(a, b, z0, z1, top ? 0xeef3f8 : wood ? (j % 2 ? 0xb07c48 : 0xbd8a55) : j % 2 ? 0xc3cad2 : 0xd2d8de);   // neige sur le dessus
-        strip(a, b, z1, z1 + 0.04, 0x2a2e35);
+    const wood = this.T.kind === "cabin", W = P + 0.6, N = 28, y0 = 4.75, H = 2.95, L = Z + 0.25, R0 = 2.1;
+    const prof = (t, k = 1) => { const c = Math.cos(t), s = Math.sin(t); return [Math.sign(c) * Math.pow(Math.abs(c), 0.5) * W * k, y0 + Math.pow(Math.max(0, s), 0.7) * H * k]; };
+    const lean = (y, z) => (z > 0 ? z + Math.max(0, y - y0) * 0.42 * (z / L) : z);        // face extérieure inclinée
+    const geo = (pos) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute((pos.length / 3) * 2, 2)); g.computeVertexNormals(); return g; };
+    const parts = [], glass = [];
+    const quad = (a, b, c, d, col) => parts.push({ g: geo([...a, ...b, ...c, ...a, ...c, ...d]), col });
+    const at = (t, z, k = 1) => { const [x, y] = prof(t, k); return [x, y, lean(y, z)]; };
+    const strip = (a, b, z0, z1, col, k = 1) => quad(at(a, z0, k), at(b, z0, k), at(b, z1, k), at(a, z1, k), col);
+    const BLACK = 0x161b22, BLUE = 0x3672cc, DARKBLUE = 0x2857a0, STEEL = 0x9aa3ad, TYRE = 0x121418;
+    const planks = 12;
+    for (let i = 0; i < N; i++) {                                      // capot : lames de bois (ou tôle grise), joints, neige au sommet, doublure sombre
+      const a = (i / N) * Math.PI, b = ((i + 1) / N) * Math.PI, top = i >= 11 && i < 17;
+      for (let j = 0; j < planks; j++) {
+        const z0 = -L + (2 * L * j) / planks, z1 = -L + (2 * L * (j + 1)) / planks - 0.035, v = (j * 7 + (i >> 2)) % 3;
+        strip(a, b, z0, z1, top ? (v ? 0xf2f6fb : 0xe4ecf5) : wood ? [0xb78350, 0xc08c58, 0xae7a48][v] : [0xc6cdd5, 0xd0d6dd, 0xbcc4cd][v]);
+        strip(a, b, z1, z1 + 0.035, top ? 0xdce4ee : 0x3a2c1e);
       }
-      for (const z of [-L - 0.02, L - 0.2]) strip(a, b, z, z + 0.22, 0x1d232c, 1.025);      // jonc noir aux deux bouts
+      strip(a, b, -L, L, 0x8e9aab, 0.945);
+      for (const z of [-L, L]) {                                       // jonc noir épais sur les deux bouts
+        quad(at(a, z, 1.035), at(b, z, 1.035), at(b, z, 0.93), at(a, z, 0.93), BLACK);
+        strip(a, b, z - 0.11, z + 0.11, BLACK, 1.035);
+      }
+      for (const z of [-L * 0.33, L * 0.33]) strip(a, b, z - 0.02, z + 0.02, 0xeef3f8, 1.006);
     }
-    const edge = Math.max(3.12, (this.T.model === "ts6" ? 3.45 : 0));          // garde-corps au bord du quai, hors du passage des sièges
     for (const s of [-1, 1]) {
-      parts.push(gBox(0.14, 0.22, 2 * L, s * W, y0 - 0.02, 0, 0x1d232c), gBox(0.18, 0.28, 2 * Z - 0.3, s * (P - 0.05), 5.55, 0, 0x2456a6));   // rives + poutres bleues
-      for (let z = -Z + 0.3; z <= Z - 0.3; z += 0.55) parts.push(gBox(0.05, 0.55, 0.05, s * edge, 0.68, z, 0x9aa3ad));                    // garde-corps
-      for (const y of [0.62, 0.96]) parts.push(gBox(0.06, 0.06, 2 * Z - 0.5, s * edge, y, 0, 0xb9c2cc));
-      for (let z = -Z + 0.1; z <= Z - 0.1; z += 0.32) parts.push(gBox(0.1, 0.52, 0.2, s * (edge + 0.1), 0.14, z, 0x6e4a2a));          // bardage bois du quai
-    }
-    for (let z = -Z + 1; z <= Z - 1; z += 1.9) parts.push(gBox(2 * P, 0.14, 0.14, 0, 6.02, z, 0x2456a6));
-    for (const s of [-1, 1]) {                                                              // tapis d'embarquement rayé et liseré jaune
-      parts.push(gBox(0.95, 0.04, 2 * Z - 1.6, s * 0.75, 0.43, 0, 0x1b1e24), gBox(0.09, 0.05, 2 * Z - 1.6, s * 1.3, 0.44, 0, 0xf2c014));
-      for (let z = -Z + 1; z < Z - 1; z += 0.5) parts.push(gBox(0.9, 0.05, 0.04, s * 0.75, 0.44, z, 0x5b626d));
-    }
-    const glass = [];                                                                       // verrière aux deux pignons, avec montants
-    for (const z of [-L + 0.15, L - 0.15]) {
-      for (let i = 0; i < N; i++) {
-        const [x0, ya] = prof((i / N) * Math.PI, 0.985), [x1, yb] = prof(((i + 1) / N) * Math.PI, 0.985), base = 6.15;
-        if (Math.max(ya, yb) <= base) continue;
-        glass.push(x0, base, z, x1, base, z, x1, Math.max(base, yb), z, x0, base, z, x1, Math.max(base, yb), z, x0, Math.max(base, ya), z);
+      parts.push(gBox(0.2, 0.3, 2 * L, s * W * 0.995, y0 - 0.02, 0, BLACK), gBox(0.05, 0.05, 2 * L, s * (W + 0.1), y0 + 0.16, 0, 0xdfe6ee));
+      for (const [x, y] of [[P - 0.05, 5.5], [1.55, 5.82], [P - 0.05, 6.0]]) parts.push(gBox(0.16, 0.26, 2 * Z - 0.2, s * x, y, 0, BLUE), gBox(0.26, 0.05, 2 * Z - 0.2, s * x, y + 0.14, 0, DARKBLUE), gBox(0.26, 0.05, 2 * Z - 0.2, s * x, y - 0.14, 0, DARKBLUE));
+      for (let z = -Z + 0.3; z < Z - 1.3; z += 1.2) parts.push(gBar([s * (P - 0.05), 5.5, z], [s * (P - 0.05), 6.0, z + 0.6], 0.07, BLUE), gBar([s * (P - 0.05), 6.0, z + 0.6], [s * (P - 0.05), 5.5, z + 1.2], 0.07, BLUE));
+      // train de galets sur poutre inclinée à l'entrée de la ligne
+      const a = [s * R0, 5.55, -Z - 0.55], b = [s * R0, 4.95, -Z + 2.3];
+      parts.push(gBar(a, b, 0.17, STEEL), gBar([s * R0, 6.0, -Z + 0.2], [s * R0, 5.3, -Z + 0.6], 0.13, STEEL), gBar([s * R0, 6.0, -Z + 2.2], [s * R0, 5.0, -Z + 2.0], 0.13, STEEL));
+      for (let i = 0; i < 6; i++) {
+        const t = (i + 0.25) / 5.6, z = a[2] + (b[2] - a[2]) * t, y = a[1] + (b[1] - a[1]) * t - 0.3;
+        const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * R0, y, z); n.add(o); this.spin.push({ o, a: "x", k: (s * 1.2) / 0.22 });
+        parts.push(gBox(0.07, 0.3, 0.09, s * (R0 - 0.13), y + 0.15, z, BLACK));
       }
-      parts.push(gBox(2 * W * 0.93, 0.12, 0.1, 0, 6.15, z, 0x1d232c));
-      for (let x = -W * 0.75; x <= W * 0.76; x += W * 0.3) { const t = Math.acos(Math.sign(x) * Math.pow(Math.abs(x) / (W * 0.985), 1 / 0.55)), top = prof(t, 0.985)[1]; if (top > 6.3) parts.push(gBox(0.06, top - 6.15, 0.07, x, (top + 6.15) / 2, z, 0x1d232c)); }
+      for (let z = -Z + 2.8; z < Z - 2.9; z += 0.62) {                 // pneus du lanceur au-dessus du rail
+        const t = new THREE.TorusGeometry(0.18, 0.085, 6, 12); t.rotateY(Math.PI / 2); t.translate(s * (R0 + 0.3), 5.02, z); parts.push({ g: t, col: TYRE }, gBox(0.2, 0.07, 0.07, s * (R0 + 0.42), 5.02, z, STEEL), gBox(0.05, 0.4, 0.05, s * (R0 + 0.52), 5.22, z, BLUE));
+      }
     }
-    add(glass, null, SHELL_GLASS);
-    const g = mergeParts(parts); this.own.push(g); const o = new THREE.Mesh(g, SHELL); o.castShadow = true; n.add(own(o));
+    for (let z = -Z + 0.5; z <= Z - 0.3; z += 1.3) parts.push(gBox(2 * P - 0.1, 0.13, 0.13, 0, 6.02, z, BLUE), gBox(0.12, 0.12, 0.6, 0, 6.0, z, DARKBLUE));
+    for (const [rad, th, col] of [[R0 + 0.28, 0.075, 0xb3202a], [R0 + 0.1, 0.05, BLACK]]) { const g = new THREE.TorusGeometry(rad, th, 7, 28, Math.PI); g.rotateX(Math.PI / 2); g.translate(0, 4.72, 4.2); parts.push({ g, col }); }   // arceaux autour de la grande poulie
+
+    /* verrière des deux pignons : vitres et quadrillage */
+    for (const z of [-L + 0.14, L - 0.14]) {
+      const base = 6.05;
+      for (let i = 0; i < N; i++) {
+        const [x0, ya] = prof((i / N) * Math.PI, 0.95), [x1, yb] = prof(((i + 1) / N) * Math.PI, 0.95), h0 = Math.max(base, ya), h1 = Math.max(base, yb);
+        if (h0 === base && h1 === base) continue;
+        glass.push(x0, base, lean(base, z), x1, base, lean(base, z), x1, h1, lean(h1, z), x0, base, lean(base, z), x1, h1, lean(h1, z), x0, h0, lean(h0, z));
+      }
+      const topAt = (x) => prof(Math.acos(Math.sign(x) * Math.pow(Math.min(1, Math.abs(x) / (W * 0.95)), 2)), 0.95)[1];
+      for (let x = -W * 0.8; x <= W * 0.81; x += W * 0.229) { const t = topAt(x); if (t > base + 0.2) parts.push(gBar([x, base, lean(base, z)], [x, t, lean(t, z)], 0.07, STEEL)); }
+      for (const y of [base, 6.8]) { let x = 0; while (x < W && topAt(x + 0.1) > y) x += 0.1; parts.push(gBar([-x, y, lean(y, z)], [x, y, lean(y, z)], y === base ? 0.2 : 0.07, y === base ? BLACK : STEEL)); }
+      parts.push(gBar([-0.9, 6.05, lean(6.05, z)], [-0.2, 5.0, z - Math.sign(z) * 0.1], 0.16, STEEL), gBar([0.9, 6.05, lean(6.05, z)], [0.2, 5.0, z - Math.sign(z) * 0.1], 0.16, STEEL));
+    }
+    const g0 = geo(glass); this.own.push(g0); n.add(new THREE.Mesh(g0, SHELL_GLASS));
+
+    /* colonne centrale, auvent bas avec réglettes, échelle, panneau d'interdiction */
+    const cz = 4.2;
+    parts.push(gCyl(0.3, 0.26, 4.0, 0, 2.4, cz, 0x8d96a2), gCyl(0.42, 0.34, 0.3, 0, 0.55, cz, STEEL), gCyl(0.34, 0.34, 0.12, 0, 4.35, cz, BLACK));
+    const slab = (w, len, th, y, col, zc) => {
+      const s = new THREE.Shape(), x = w / 2, l = len / 2, r = 0.55;
+      s.moveTo(-x + r, -l); s.lineTo(x - r, -l); s.quadraticCurveTo(x, -l, x, -l + r); s.lineTo(x, l - r); s.quadraticCurveTo(x, l, x - r, l); s.lineTo(-x + r, l); s.quadraticCurveTo(-x, l, -x, l - r); s.lineTo(-x, -l + r); s.quadraticCurveTo(-x, -l, -x + r, -l);
+      const g = new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: false, curveSegments: 6 }); g.rotateX(Math.PI / 2); g.translate(0, y + th, zc); parts.push({ g: g.index ? g.toNonIndexed() : g, col });
+    };
+    const len = Z + 2.6, mid = cz + 1.1 - len / 2;
+    slab(2.55, len, 0.13, 3.55, 0xcfd6de, mid); slab(2.68, len + 0.13, 0.05, 3.57, 0x1d232c, mid); slab(2.5, len - 0.1, 0.06, 3.69, 0xf3f7fb, mid);
+    for (let z = mid - len / 2 + 0.7; z < mid + len / 2 - 0.5; z += 0.95) for (const x of [-0.65, 0.65]) { const lamp = new THREE.Mesh(BOXG, LAMP); lamp.scale.set(0.07, 0.025, 0.55); lamp.position.set(x, 3.54, z); n.add(lamp); }
+    for (const x of [-0.19, 0.19]) parts.push(gBox(0.04, 3.3, 0.04, x, 2.05, cz - 0.4, STEEL));
+    for (let y = 0.6; y < 3.6; y += 0.28) parts.push(gBox(0.4, 0.03, 0.03, 0, y, cz - 0.4, STEEL));
+    const disc = (r, y, z, col) => { const g = new THREE.CylinderGeometry(r, r, 0.02, 20); g.rotateX(Math.PI / 2); g.translate(0, y, z); parts.push({ g, col }); };
+    parts.push(gBox(0.55, 0.62, 0.02, 0, 2.3, cz - 0.45, 0xf5f7fa)); disc(0.22, 2.34, cz - 0.465, 0xd8323b); disc(0.165, 2.34, cz - 0.477, 0xf5f7fa); disc(0.04, 2.45, cz - 0.49, 0x161b22);
+    parts.push(gBox(0.07, 0.17, 0.02, 0, 2.31, cz - 0.49, 0x161b22), gBar([-0.14, 2.48, cz - 0.5], [0.14, 2.2, cz - 0.5], 0.035, 0xd8323b));
+
+    /* quai : bardage bois vertical, bord enneigé, garde-corps tubulaires, massif béton */
+    const edge = Math.max(3.14, this.T.model === "ts6" ? 3.46 : 0);
+    const rail = (pts, r, col) => { const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, "catmullrom", 0.08), pts.length * 8, r, 6); parts.push({ g: g.index ? g.toNonIndexed() : g, col }); };
+    for (const s of [-1, 1]) {
+      for (let z = -7, i = 0; z <= 7; z += 0.17, i++) parts.push(gBox(0.1, 0.78, 0.11, s * (edge + 0.14), 0.03 + (i % 3) * 0.008, z, [0x6e4a2a, 0x7d5632, 0x5f3f24][i % 3]));
+      parts.push(gBox(edge - 3.2 + 0.3, 0.1, 14, s * (3.2 + (edge - 3.2) / 2), 0.36, 0, 0x8f98a5));
+      for (let i = 0; i < 9; i++) { const g = new THREE.SphereGeometry(1, 9, 5); g.scale(0.19, 0.085 + (i % 3) * 0.02, 0.62 + (i % 2) * 0.2); g.translate(s * (edge + 0.1), 0.43, -6.2 + i * 1.55); parts.push({ g, col: 0xf6f9fd }); }
+      for (const [a, b] of [[-6.6, -2.4], [-1.6, 2.4], [3.2, 6.6]]) {
+        for (const y of [1.18, 0.82]) rail([[s * (edge - 0.02), 0.4, a], [s * (edge - 0.02), y - 0.1, a], [s * (edge - 0.02), y, a + 0.16], [s * (edge - 0.02), y, b - 0.16], [s * (edge - 0.02), y - 0.1, b], [s * (edge - 0.02), 0.4, b]], 0.032, 0xcdd5de);
+        for (let z = a + 0.7; z < b - 0.3; z += 0.7) parts.push(gCyl(0.02, 0.02, 0.78, s * (edge - 0.02), 0.79, z, 0xb6bfc9, 6));
+      }
+      parts.push(gBox(0.95, 0.04, 2 * Z - 1.6, s * 0.95, 0.43, 0, 0x1b1e24), gBox(0.09, 0.05, 2 * Z - 1.6, s * 1.5, 0.44, 0, 0xf2c014), gBox(0.05, 0.05, 2 * Z - 1.6, s * 0.42, 0.44, 0, STEEL));
+      for (let z = -Z + 1; z < Z - 1; z += 0.36) parts.push(gBox(0.9, 0.05, 0.05, s * 0.95, 0.44, z, 0x454b55));
+    }
+    for (let x = -edge; x <= edge; x += 0.17) parts.push(gBox(0.11, 0.72, 0.1, x, 0.03, 7.06, 0x6e4a2a));
+    parts.push(gBox(2 * edge, 0.09, 0.3, 0, 0.42, 6.95, 0xf6f9fd));
+    for (const s of [-1, 1]) parts.push(gBox(1.3, 0.34, 1.3, s * (edge + 1.05), 0.12, 5.4, 0x7b838e), gCyl(0.36, 0.36, 0.12, s * (edge + 1.05), 0.34, 5.4, 0x3a4049, 14), gBox(0.16, 0.4, 0.1, s * (edge + 1.05), 0.55, 5.4, STEEL));
+
+    /* mât météo sur le toit (anémomètre qui tourne) et caméra */
+    const mz = -L * 0.3, mt = y0 + H;
+    parts.push(gCyl(0.035, 0.035, 1.3, 0.6, mt + 0.6, mz, STEEL, 6), gBox(0.9, 0.04, 0.04, 0.6, mt + 1.15, mz, STEEL), gBox(0.26, 0.14, 0.02, 0.15, mt + 1.17, mz, BLACK), gBox(0.04, 0.04, 0.5, 0.15, mt + 1.17, mz, STEEL));
+    const cups = [gBox(0.46, 0.02, 0.02, 0, 0, 0, BLACK), gBox(0.02, 0.02, 0.46, 0, 0, 0, BLACK)];
+    for (const [x, z] of [[0.23, 0], [-0.23, 0], [0, 0.23], [0, -0.23]]) { const g = new THREE.SphereGeometry(0.065, 8, 6); g.translate(x, 0, z); cups.push({ g, col: BLACK }); }
+    const an = new THREE.Mesh(mergeParts(cups), PYM); an.position.set(1.05, mt + 1.24, mz); n.add(an); this.own.push(an.geometry); this.spin.push({ o: an, a: "y", k: 1.6 });
+    parts.push(gBar([W * 0.8, y0 - 0.1, -L + 0.2], [W * 0.8, y0 - 0.55, -L - 0.1], 0.07, STEEL), gBox(0.16, 0.14, 0.42, W * 0.8, y0 - 0.62, -L - 0.1, 0xe8edf2), gBox(0.09, 0.08, 0.03, W * 0.8, y0 - 0.62, -L - 0.32, BLACK));
+
+    const g = mergeParts(parts); this.own.push(g); const o = new THREE.Mesh(g, SHELL); o.castShadow = o.receiveShadow = true; n.add(own(o));
+    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 64; const c = cv.getContext("2d");       // nom de la station sur les flancs
+    c.fillStyle = "#fff"; c.font = "italic 800 46px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("SKIINGFRENCH", 256, 34);
+    const tex = new THREE.CanvasTexture(cv); tex.anisotropy = 4; const tm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }), pg = new THREE.PlaneGeometry(4.6, 0.58);
+    this.own.push(tex, tm, pg);
+    for (const s of [-1, 1]) { const t = new THREE.Mesh(pg, tm); t.position.set(s * (W * 1.0 + 0.04), 5.65, 0.8); t.rotation.y = (s * Math.PI) / 2; n.add(t); }
   }
 
   /* ---- Mécanique visible à pied sous le toit : moteur et frein (gare haute), vérins de tension (gare basse),
