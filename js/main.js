@@ -4,6 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Lift, TYPES, lifthooks } from "./lifts.js";
 import { makeProp } from "./props.js";
 import { Effects } from "./effects.js";
+import { Neige } from "./neige.js";
 import { Piste, Skiers, LEVELS, SKILLS, levelForSlope } from "./skiers.js";
 import { GameAudio } from "./audio.js";
 import { Weather, KINDS } from "./weather.js";
@@ -386,6 +387,7 @@ function climb(c) {
    chasse-neige (S), position de recherche de vitesse (Maj), poussée des bâtons (Z) et virages (Q/D ou souris). */
 const ski = { v: 0, roll: 0, tuck: 0, dist: 0 };
 const skiKmh = () => Math.round(Math.hypot(vel.x, vel.z) * 3.6);
+const onBike = () => season === "ete" && !neige?.skiableAt(player.x, player.z);     // été : à skis seulement sur une piste enneigée et damée
 function walk(dt) {
   if (dive) {
     dive.t = Math.min(1, dive.t + dt / 1.4); const e = dive.t * dive.t * (3 - 2 * dive.t);
@@ -399,7 +401,7 @@ function walk(dt) {
   if (skis) {
     const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), lx = Math.cos(player.yaw), lz = -Math.sin(player.yaw);
     const e = 1.5, gx = (height(player.x + e, player.z) - height(player.x - e, player.z)) / (2 * e), gz = (height(player.x, player.z + e) - height(player.x, player.z - e)) / (2 * e);
-    const bk = season === "ete", k = (bk ? 8 : 9.81) / (1 + gx * gx + gz * gz);   // composante de la gravité le long de la pente (vélo : un peu moins)
+    const bk = onBike(), k = (bk ? 8 : 9.81) / (1 + gx * gx + gz * gz);   // composante de la gravité le long de la pente (vélo : un peu moins)
     vel.x -= gx * k * dt; vel.z -= gz * k * dt;
     let vf = vel.x * fx + vel.z * fz, vl = vel.x * lx + vel.z * lz;
     const braking = f < 0, tuck = run && f >= 0 && vf > 3;
@@ -424,7 +426,7 @@ function walk(dt) {
     dx = (-Math.sin(player.yaw) * f + Math.cos(player.yaw) * r) * sp; dz = (-Math.cos(player.yaw) * f - Math.sin(player.yaw) * r) * sp; }
   player.x = Math.max(-LIM, Math.min(LIM, player.x + dx * dt));
   player.z = Math.max(-LIM, Math.min(LIM, player.z + dz * dt));
-  const eyeH = roof ? 1 : (skis && season === "ete" ? 1.5 : 1.7) - 0.45 * ski.tuck; let gy = height(player.x, player.z) + eyeH;
+  const eyeH = roof ? 1 : (skis && onBike() ? 1.5 : 1.7) - 0.45 * ski.tuck; let gy = height(player.x, player.z) + eyeH;
   if (roof) {                                             // on reste sur la passerelle
     if (!roof.n.parent || !lifts.some((l) => l.climbs?.includes(roof))) roof = null;
     else {
@@ -514,7 +516,7 @@ function clearEq() { fleet?.reset(); traffic?.clear(); eqs.forEach((e) => { if (
 /* Effets de jeu : une piste éclairée reste skiable la nuit ; les canons en marche près d'une piste attirent plus de monde */
 function updateEquip() {
   if (!skiers) return;
-  const lamps = eqs.filter((e) => e.type === "lampadaire_piste_ski"), guns = eqs.filter((e) => e.type === "canon_a_neige" && e.on && season !== "ete");
+  const lamps = eqs.filter((e) => e.type === "lampadaire_piste_ski"), guns = eqs.filter((e) => e.type === "canon_a_neige" && e.on);
   const near = (e, p, r) => { for (let i = 0; i < p.path.length; i += 2) { const q = p.path[i]; if ((q.x - e.x) ** 2 + (q.z - e.z) ** 2 < r * r) return true; } return false; };
   for (const p of pistes) { p.lit = lamps.some((e) => near(e, p, 30)); p.snowy = guns.some((e) => near(e, p, 60)); }
   skiers.bonus = (1 + Math.min(0.5, 0.1 * guns.filter((e) => pistes.some((p) => near(e, p, 60))).length)) * (1 + 0.08 * Math.min(3, eqs.filter((e) => isResto(e.type) && !e.closed).length)) * (1 + 0.04 * Math.min(3, eqs.filter((e) => isHotel(e.type) && !e.closed).length));
@@ -613,7 +615,11 @@ function touchUI(nearCon, nearSta) {                      // montre seulement le
   $("tb-cam").textContent = fps ? "🦅" : "👣";
 }
 /* ---------- Pistes ---------- */
-let pistes = [], pbuild = null;
+let pistes = [], pbuild = null, neige = null;
+/* la dameuse travaille aussi l'été quand on produit de la neige */
+function damer(p) { if (!fleet) return; const s = fleet.summer; fleet.summer = false; const er = fleet.groom(p); fleet.summer = s; return er; }
+function damerTout() { const s = fleet.summer; fleet.summer = false; const n = fleet.groomAll(); fleet.summer = s; return n; }
+const snowTxt = (p) => { if (!neige || !p.sd) return ""; const i = neige.info(p); return ` · ❄ ${i.cm} cm${season !== "ete" && i.bare > 0.03 ? " ⚠ terre" : ""}${season === "ete" && neige.skiable(p) ? " · skiable" : ""}`; };
 const pcount = [0, 0, 0, 0];
 const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _ts = new THREE.Vector3(), _tp = new THREE.Vector3();
 let felled = new Set();
@@ -667,11 +673,11 @@ function addPiste(lv, pts) {
   const n = ++pcount[lv]; let p = new Piste(nextPiste, lv, pts, height, n);
   const pad = height.corridor(p.path, station ? 5.5 : 9, station ? 9 : 12);                    // la piste aplanit le terrain sous elle (lissée en long, plate en travers)
   p.dispose(); p = new Piste(nextPiste++, lv, pts, height, n); p.pad = pad;
-  scene.add(p.group); pistes.push(p); clearTrees(); updateEquip(); markPlan(); return p;
+  scene.add(p.group); pistes.push(p); (neige ||= new Neige(scene, height)).attach(p); clearTrees(); updateEquip(); markPlan(); return p;
 }
 function pistePulse() { for (const p of pistes) if (p.cnt) p.cnt.textContent = skiers.inPiste(p); }
-function removePiste(p) { markPlan(); height.unlevel(p.pad); scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
-function clearPistes() { [...pistes].forEach((p) => { scene.remove(p.group); p.dispose(); }); pistes = []; pcount.fill(0); }
+function removePiste(p) { neige?.detach(p); markPlan(); height.unlevel(p.pad); scene.remove(p.group); p.dispose(); pistes = pistes.filter((x) => x !== p); clearTrees(); updateEquip(); }
+function clearPistes() { [...pistes].forEach((p) => { neige?.detach(p); scene.remove(p.group); p.dispose(); }); pistes = []; pcount.fill(0); }
 let nextPiste = 1;
 function endPbuild() { if (pbuild) { scene.remove(pbuild.line); pbuild.line.geometry.dispose(); pbuild = null; } $("pbar").classList.add("hidden"); }
 function startPiste(lv) {
@@ -743,14 +749,14 @@ function refreshPistes() {
   for (const p of pistes) {
     const r = document.createElement("div"); r.className = "prow";
     const b = document.createElement("button"); b.className = "pname";
-    b.innerHTML = `<span><i style="background:${LEVELS[p.lv].css}"></i>${p.name} · ${Math.round(p.len)} m${p.lit ? " 💡" : ""}${p.snowy ? " ❄" : ""}</span><span>pente ${Math.round(p.avg * 100)} % · <span class="pc">${skiers ? skiers.inPiste(p) : 0}</span> ${season === "ete" ? "vététiste(s)" : "skieur(s)"}</span>`;
+    b.innerHTML = `<span><i style="background:${LEVELS[p.lv].css}"></i>${p.name} · ${Math.round(p.len)} m${p.lit ? " 💡" : ""}${p.snowy ? " ❄" : ""}</span><span>pente ${Math.round(p.avg * 100)} %${snowTxt(p)} · <span class="pc">${skiers ? skiers.inPiste(p) : 0}</span> ${season === "ete" ? "vététiste(s)" : "skieur(s)"}</span>`;
     p.cnt = b.querySelector(".pc");
     b.onclick = () => { closeAll(); if (mode === "orbit") { const m = p.path[p.path.length >> 1]; controls.target.set(m.x, m.y, m.z); camera.position.set(m.x + 90, m.y + 80, m.z + 90); } };
     const c = document.createElement("button"); c.className = "btn mini"; c.textContent = "Niveau"; c.title = "Changer la couleur";
     c.onclick = () => { p.setLevel(nextColor(p.lv)); refreshPistes(); };
     const d = document.createElement("button"); d.className = "btn mini"; d.textContent = "✕"; d.title = "Supprimer"; d.onclick = () => { refund(pisteCost(p.lv, p.len), p.name); removePiste(p); };
     const gm = document.createElement("button"); gm.className = "btn mini"; gm.textContent = "Damer"; gm.title = "Envoyer une dameuse";
-    gm.onclick = () => { const er = fleet?.groom(p); toast(er || `Une dameuse part damer ${p.name}.`); setTimeout(refreshPistes, 50); };
+    gm.onclick = () => { const er = damer(p); toast(er || `Une dameuse part damer ${p.name}.`); setTimeout(refreshPistes, 50); };
     if (p.groom > 0.02) b.querySelector("span:last-child").prepend(`🧹 ${Math.round(p.groom * (p.gprog || 0) * 100)} % · `);
     const ed = document.createElement("button"); ed.className = "btn mini"; ed.textContent = "✎"; ed.title = "Renommer"; ed.onclick = () => renamePiste(p);
     r.append(b, ed, gm, c, d); box.append(r);
@@ -801,7 +807,7 @@ function refund(cost, what) {
 }
 function runningCosts() {
   let r = 0; for (const l of lifts) if (l.running && !l.emergency && !l.building) r += (l.T.s3 ? 9 : RUN[l.T.kind] || 0.8) * (l.speedPct / 100);
-  if (season !== "ete") r += 2.8 * eqs.filter((e) => e.type === "canon_a_neige" && e.on).length;
+  r += 2.8 * (season === "ete" ? 3 : 1) * eqs.filter((e) => e.type === "canon_a_neige" && e.on).length;     // l'été, un canon coûte 3 fois plus
   if (r && !(sandbox && sbo.nocost)) earn("Énergie", -r);
 }
 function endOfDay() {
@@ -1005,11 +1011,11 @@ function refreshObj() {
     mkb(o.closed ? "Ouvrir" : "Fermer", () => { o.closed = !o.closed; refreshPistes(); refreshObj(); });
     mkb("Niveau", () => { o.setLevel(nextColor(o.lv)); refreshPistes(); refreshObj(); });
     { const ai = aval.info(o); st.textContent += ` · ❄ risque d'avalanche ${ai.pct} %${ai.prot ? " · 🛡️ protégée" : ""}${ai.gaz ? " · 💥 déclencheur" : ""}`; }
-    mkb("Damer", () => { const er = fleet?.groom(o); toast(er || `Une dameuse part damer ${o.name}.`); setTimeout(refreshObj, 50); });
+    mkb("Damer", () => { const er = damer(o); toast(er || `Une dameuse part damer ${o.name}.`); setTimeout(refreshObj, 50); });
     mkb("Supprimer", () => { refund(pisteCost(o.lv, o.len), o.name); closeObj(); removePiste(o); });
   } else {
     const e = o, c = eqClosed(e);
-    st.textContent = e.type === "canon_a_neige" ? (season === "ete" ? "À l'arrêt (été)" : c ? "⛔ Arrêté" : "✅ En marche") : canClose(e) ? (c ? "⛔ Fermé" : "✅ Ouvert") : e.type === "lampadaire_piste_ski" ? "S'allume la nuit" : EQ[e.type].label;
+    st.textContent = e.type === "canon_a_neige" ? (c ? "⛔ Arrêté" : season === "ete" ? "✅ En marche (été : coût ×3)" : "✅ En marche") + ` · tas : ${Math.round((e.heap || 0) * 100 / 3)} %` : canClose(e) ? (c ? "⛔ Fermé" : "✅ Ouvert") : e.type === "lampadaire_piste_ski" ? "S'allume la nuit" : EQ[e.type].label;
     if (isStop(e.type) && STOPS[e.type].kind === "car") st.textContent += ` · ${STOPS[e.type].cap} skieurs max`;
     if (isLodge(e.type)) st.textContent += ` · ${LODGE[e.type].cap} ${isHotel(e.type) ? "lits (nuitées en fin de journée)" : "couverts (service 11 h 30 – 14 h)"}`;
     if (canClose(e)) mkb(e.type === "canon_a_neige" ? (c ? "Lancer" : "Arrêter") : c ? "Ouvrir" : "Fermer", () => setEqClosed(e, !c));
@@ -1149,7 +1155,7 @@ function renderSaves() {
 }
 function saveGame(slot = curSlot, quiet = false) {
   try {
-    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, tr: treeState(), mt: mont.toJSON(), map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
+    localStorage.setItem(slotKey(slot), JSON.stringify({ v: 3, tr: treeState(), mt: mont.toJSON(), map: mapName, sb: sandbox ? { ...sbo } : null, at: Date.now(), seed: worldSeed, min: gameMin, day: gameDay, season, since: seasonSince, sched, race: race ? race.cfg : null, courses: (courses || []).map((c) => ({ pts: c.pts, loop: c.loop ? 1 : 0, g: c.gradins, left: c.built ? 0 : Math.max(1, c.buildEnd - nowMin()) })), lifts: lifts.map((l) => ({ ...l.toJSON(), bd: l.building ? Math.max(1, l.buildEnd - nowMin()) : 0 })), pistes: pistes.map((p) => ({ ...p.toJSON(), ...(p.custom ? { nm: p.name } : {}), nd: neige?.save(p), sn: Math.round((p.snow ?? 0.15) * 100) / 100, closed: p.closed && !(race?.piste === p && !race.wasClosed) ? 1 : 0 })), cn: cons.toJSON(), eq: eqs.map((e) => [e.type, Math.round(e.x * 10) / 10, Math.round(e.z * 10) / 10, e.yaw, e.on ? 1 : 0, e.pts ? e.pts.map((q) => [Math.round(q.x), Math.round(q.z)]) : 0, e.closed ? 1 : 0, e.name || 0, e.auto ? 1 : 0]), bank: { money: bank.money, hist: bank.hist, assets: bank.assets, price: bank.price, goals: bank.goals, xp: Math.round(bank.xp * 10) / 10, lv: bank.lv } }));
     $("savedAt").textContent = "Dernier enregistrement : " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     if (!quiet) toast("Partie enregistrée (" + (slot === "auto" ? "auto" : "emplacement " + slot) + ").");
   } catch { toast("Enregistrement impossible sur ce navigateur."); }
@@ -1201,7 +1207,7 @@ function toggleSkis() {
 }
 function updateSkis() {
   const seated = ride && ride.l.T.kind === "chair";
-  const bk = season === "ete";
+  const bk = onBike();
   skiRig.visible = skis && !bk && (!ride || (SKI_KINDS.includes(ride.l.T.kind) && !ride.o.cab)); bikeRig.visible = skis && bk && !ride;
   if (!skiRig.visible && !bikeRig.visible) return;
   const yaw = camera.rotation.y, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
@@ -1297,7 +1303,7 @@ function startGame(data, kind) {
   if (data && (data.v || 0) < 3) setTimeout(() => toast("⚠ Ancienne sauvegarde : le terrain, la route et l'économie ont changé. Pose un arrêt de bus pour faire revenir des skieurs."), 1500);
   worldSeed = data?.seed ?? (mapName === "2b" ? SEED_2A : newSeed());
   gameDay = data?.day ?? 0; Object.assign(sched, { auto: false, open: 510, close: 1020, days: [1, 1, 1, 1, 1, 1, 1] }, data?.sched || {}); sched.day = gameDay;
-  season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0;
+  season = data?.season === "ete" ? "ete" : "hiver"; seasonGoal = seasonT = season === "ete" ? 1 : 0; (neige ||= new Neige(scene, height)).setSummer(season === "ete");
   mont.stop(); mont.load(data?.mt); setTreeState(data?.tr, false);
   lifthooks.spread = mapName === "2b" ? 2.4 : 1;
   buildWorld(worldSeed); clearLifts(); (courses || []).slice().forEach((c) => removeCourse(c, false)); clearPistes(); clearEq(); skiers?.clear(); aval?.clear(); endBuild(); endPbuild(); endEbuild(); revenue0 = 0; skis = false; vel.x = vel.z = 0;
@@ -1306,7 +1312,7 @@ function startGame(data, kind) {
   bulk = true;
   const OLD = { ts: "ts2", tsd: "tsd4" };          // anciennes sauvegardes
   for (const j of data?.lifts || []) { const key = OLD[j.t] || j.t; if (TYPES[key]) addLift(key, { x: j.a[0], z: j.a[1] }, { x: j.b[0], z: j.b[1] }, j.run, j.sp, j.sto || 0, j.bd || 0, j.nm || ""); if (j.cl) { lifts[lifts.length - 1].closed = true; } if (j.col) lifts[lifts.length - 1].setColor(j.col); }
-  for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); if (j.sn !== undefined) np.snow = j.sn; }
+  for (const j of data?.pistes || []) { const np = addPiste(j.lv, j.pts.map(([x, z]) => ({ x, z }))); if (j.closed) np.closed = true; if (j.nm) setPisteName(np, j.nm); if (j.sn !== undefined) np.snow = j.sn; if (j.nd) { neige.detach(np); neige.attach(np, j.nd); } }
   cons.load(data?.cn);
   for (const [t, x, z, y, on, pp, cl, nmq, au] of data?.eq || []) if (EQ[t]) { const ne = addEq(t, x, z, y, on, false, pp ? pp.map(([a, b]) => ({ x: a, z: b })) : null); if (ne && ne.o) { if (nmq) ne.name = nmq; if (au) ne.auto = true; if (cl) setEqClosed(ne, true); } }
   if (data && data.bank?.xp === undefined) {                   // partie d'avant les niveaux : niveau selon ce qui existe déjà
@@ -1397,7 +1403,7 @@ function startAll() { const n = lifts.filter((l) => !l.emergency && !l.building)
 function stopAll() { lifts.forEach((l) => (l.running = false)); refreshUI(); }
 function openNow() { return !!sched.days[gameDay % 7] && gameMin >= sched.open && gameMin < sched.close; }
 function scheduleTick() {
-  if (gameMin === sched.close && sched.autoGroom && fleet) { const n = fleet.groomAll(); if (n) toast(`Damage de nuit : ${n} piste(s) à damer.`); }
+  if (gameMin === sched.close && sched.autoGroom && fleet) { const n = damerTout(); if (n) toast(`Damage de nuit : ${n} piste(s) à damer.`); }
   if (!sched.auto || !lifts.length) return;
   if (gameMin === sched.open) { if (sched.days[gameDay % 7]) { startAll(); toast(`Ouverture du domaine : ${hhmm(sched.open)}, remontées démarrées.`); } else stopAll(); }
   else if (gameMin === sched.close) { stopAll(); toast(`Fermeture du domaine : ${hhmm(sched.close)}, remontées arrêtées.`); }
@@ -1457,7 +1463,7 @@ function refreshGestion() {
   $("g-now").textContent = `${DAYS_LONG[wd]}, ${hhmm(gameMin)} · ${od ? `ouvert de ${hhmm(sched.open)} à ${hhmm(sched.close)}` : "fermé aujourd'hui"} · domaine ${openNow() ? "OUVERT" : "FERMÉ"}`;
 }
 $("g-autogroom").onchange = (e) => { sched.autoGroom = e.target.checked; };
-$("fl-groom").onclick = () => { if (fleet.buildings.some((b) => b.type === "garage") && season !== "ete") tutoGroom = true; if (!fleet.buildings.some((b) => b.type === "garage")) return toast("Construis d'abord un garage de dameuses."); if (season === "ete") return toast("Pas de neige en été."); const n = fleet.groomAll(); toast(n ? `${n} piste(s) envoyée(s) au damage.` : "Rien à damer."); };
+$("fl-groom").onclick = () => { if (fleet.buildings.some((b) => b.type === "garage") && season !== "ete") tutoGroom = true; if (!fleet.buildings.some((b) => b.type === "garage")) return toast("Construis d'abord un garage de dameuses."); if (season === "ete" && !pistes.some((p) => neige.info(p).cm > 2)) return toast("Pas de neige à damer : lance des canons."); const n = damerTout(); toast(n ? `${n} piste(s) envoyée(s) au damage.` : "Rien à damer."); };
 $("g-auto").onchange = (e) => {
   sched.auto = e.target.checked;
   if (sched.auto && lifts.length) { if (openNow()) { startAll(); toast("Automatique activé : le domaine est ouvert, remontées démarrées."); } else { stopAll(); toast("Automatique activé : remontées arrêtées jusqu'à l'ouverture."); } }
@@ -1470,6 +1476,10 @@ $("g-stopall").onclick = () => { stopAll(); toast("Toutes les remontées sont ar
 
 /* Saison */
 function setSeason(n, instant) {
+  if (n !== season && !instant && n === "ete" && eqs.some((e) => e.type === "canon_a_neige" && e.on)) {   // pas de facture surprise : les canons s'arrêtent à l'arrivée de l'été
+    for (const e of eqs) if (e.type === "canon_a_neige") e.on = false; toast("Canons arrêtés pour l'été. Relance-les si tu veux produire (coût ×3), puis dame la piste.");
+  }
+  neige?.setSummer(n === "ete");
   season = n; seasonGoal = n === "ete" ? 1 : 0; seasonSince = gameDay;
   if (instant) blendSeason(seasonGoal);
   if (skiers) skiers.setSeason(n === "ete");
@@ -1731,6 +1741,7 @@ buildWorld(newSeed());
 
 skiers = new Skiers(scene, height, () => lifts.filter((l) => !l.building), () => pistes);
 skiers.eye = camera.position;
+skiers.neige = (neige ||= new Neige(scene, height));
 aval = new Avalanche(scene, height, { pistes: () => pistes, eqs: () => eqs, skiers: () => skiers, toast: (m) => toast(m), refresh: () => refreshPistes() });
 skiers.sched = sched;
 skiers.road = road; skiers.onTicket = (v) => earn("Forfaits", v * CROWD); skiers.exitFor = (s) => traffic.exitPoint(s); skiers.onExit = (st, s) => traffic.board(st, s);
@@ -1770,7 +1781,7 @@ renderer.setAnimationLoop(() => {
   sun.target.position.set(c0.x, c0.y, c0.z); gfx.sunOffset(gameMin, season === "ete", sunOff); sun.position.set(c0.x + sunOff.x, c0.y + sunOff.y, c0.z + sunOff.z);
   { const n = nightAmt(gameMin); if (Math.abs(n - nightT) > 0.002) { nightT = n; applyLight(); fx?.setNight(n); fleet?.setNight(n); if (skiers) skiers.dark = n > 0.5; } }
   if (playing) {
-    wx.update(dt, c0, nowMin(), seasonT > 0.5); if (wx.changed) { wx.changed = false; weatherUI(); }
+    wx.update(dt, camera.position, nowMin(), seasonT > 0.5);      // la neige entoure la caméra, pas le point visé if (wx.changed) { wx.changed = false; weatherUI(); }
     if (Math.abs(wx.dark - wxApplied) > 0.01) { wxApplied = wx.dark; applyLight(); }
     fleet.windy = wx.windLevel >= 3; for (const l of lifts) l.wind = wx.windK; skiers.wmul = wx.crowd * (sandbox ? sbo.crowd : 1); skiers.storm = wx.storm; if (wx.windLevel !== windLast) windUI(); windRisk(dt * (timeScale || 1)); faultTick(dt * (timeScale || 1));
   }
@@ -1785,6 +1796,7 @@ renderer.setAnimationLoop(() => {
   }
   if (playing) {
     fx.update(dt, mode === "fps" ? camera.position : controls.target);
+    neige.update(dt, { now: nowMin(), minute: gameMin, snowing: /neige/i.test(wx.label(false)), guns: eqs.filter((e) => e.type === "canon_a_neige") });
     { const veh = [];
       for (const b of fleet.buildings) for (const v of b.veh) veh.push({ x: v.x, z: v.z, v: v.v || 0, active: v.state !== "park", rev: v.state === "rev", siren: v.kind === "mobile" && ["out", "mount", "go", "treat", "load", "board", "back"].includes(v.state) });
       for (const v of traffic.veh) veh.push({ x: v.m.position.x, z: v.m.position.z, v: v.v || 0, active: true, rev: false, siren: false });
