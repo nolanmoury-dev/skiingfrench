@@ -51,26 +51,6 @@ function leaf(sx, e) {                                  // e = ±1 : extrémité
 /* ---- Cabine 3S (32 places), inspirée du 3S Jandri : chariot sur 2 câbles porteurs, suspente, grande cabine vitrée ----
    Origine = pince sur le câble tracteur. -x = côté extérieur de la ligne (la suspente passe par là pour éviter les pylônes). */
 const boxGeos = {};
-function make3s() {
-  const root = new THREE.Group(), B = MATS.Cabin_Body, W = MATS.Cabin_Accent, D = MATS.Metal_Dark, S = MATS.Metal_Steel, G = MATS.Window_Glass;
-  const add = (w, h, d, m, x, y, z, to = root) => { const k = w + "," + h + "," + d, o = new THREE.Mesh((boxGeos[k] ||= new THREE.BoxGeometry(w, h, d)), m); o.position.set(x, y, z); o.castShadow = m !== G; to.add(o); return o; };
-  for (const x of [-0.55, 0.55]) { add(0.12, 0.16, 2.0, D, x, 0.52, 0); for (const z of [-0.75, -0.25, 0.25, 0.75]) add(0.14, 0.22, 0.22, S, x, 0.42, z); }   // chariot et galets
-  add(1.25, 0.14, 0.3, S, 0, 0.6, 0.55); add(1.25, 0.14, 0.3, S, 0, 0.6, -0.55);
-  const jaw = new THREE.Group(); jaw.userData.jaw = true; add(0.16, 0.22, 0.45, D, 0, 0, 0, jaw); root.add(jaw);
-  add(0.14, 0.14, 0.3, S, 0, 0.45, 0); add(0.8, 0.14, 0.3, S, -0.38, 0.6, 0); add(0.18, 1.85, 0.34, S, -0.78, -0.25, 0); add(0.96, 0.18, 0.34, S, -0.39, -1.15, 0);   // suspente
-  add(2.9, 0.22, 4.5, D, 0, -3.95, 0); add(3.1, 0.5, 4.7, B, 0, -3.6, 0);                       // plancher et bas de caisse
-  add(3.1, 0.22, 4.7, B, 0, -1.45, 0); add(2.7, 0.2, 4.2, W, 0, -1.25, 0);                        // toit
-  for (const x of [-1.5, 1.5]) for (const z of [-2.3, -0.95, 0.95, 2.3]) add(0.1, 1.85, 0.1, D, x, -2.45, z);
-  for (const x of [-1.5, 1.5]) for (const z of [-1.62, 1.62]) add(0.04, 1.82, 1.3, G, x, -2.45, z);
-  for (const z of [-2.3, 2.3]) { add(2.95, 1.82, 0.04, G, 0, -2.45, z); add(0.08, 1.85, 0.08, D, 0, -2.45, z); }
-  for (const x of [-1.15, 1.15]) for (const z of [-1.6, 1.6]) { add(0.5, 0.1, 1.2, MATS.Interior_Seat, x, -3.0, z); add(0.08, 0.6, 1.2, MATS.Interior_Seat, x * 1.2, -2.7, z); }
-  for (const x of [-1.56, 1.56]) for (const e of [-1, 1]) {                                     // portes coulissantes (2 vantaux par côté)
-    const leafG = new THREE.Group(); leafG.position.set(x, 0, e * 0.92); leafG.userData.leaf = true;
-    add(0.04, 1.82, 0.9, G, 0, -2.45, -e * 0.46, leafG); add(0.06, 1.85, 0.06, W, 0, -2.45, -e * 0.9, leafG); root.add(leafG);
-  }
-  return root;
-}
-
 /* ---- Cabine « tambour » : flancs arrondis, cadres noirs épais, grandes vitres, neige sur le toit, bras courbe ---- */
 const rrect = (w, y0, y1, r, path = new THREE.Shape()) => {
   const x = w / 2;
@@ -84,11 +64,16 @@ const tube = (pts, r, seg = 20) => new THREE.TubeGeometry(new THREE.CatmullRomCu
 const mesh = (to, g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = !m.transparent; to.add(o); return o; };
 const BX = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const CYL = (r0, r1, h, s = 10) => new THREE.CylinderGeometry(r0, r1, h, s);
-function sign(text, w, h, col = "#eef3f8") {                                     // lettrage
+/* lettrage : le texte est le nom de la remontée (voir Lift.nameCabin) */
+export function drawName(cv, text) {
+  const c = cv.getContext("2d"); c.clearRect(0, 0, cv.width, cv.height); c.fillStyle = "#eef3f8"; c.textAlign = "center"; c.textBaseline = "middle";
+  let f = Math.round(cv.height * 0.8); do { c.font = `italic 800 ${f}px sans-serif`; f -= 2; } while (c.measureText(text).width > cv.width - 16 && f > 10);
+  c.fillText(text, cv.width / 2, cv.height / 2);
+}
+function sign(w, h) {
   const cv = document.createElement("canvas"); cv.width = 512; cv.height = Math.round((512 * h) / w);
-  const c = cv.getContext("2d"); c.fillStyle = col; c.font = `italic 800 ${Math.round(cv.height * 0.8)}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, 256, cv.height / 2);
-  const t = new THREE.CanvasTexture(cv); t.anisotropy = 4;
-  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+  const o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false }));
+  o.userData.nameSign = [w, h]; return o;
 }
 const SNOW = M(0xf6f9fd, { roughness: 0.95 }), LIGHT = M(0xdfe4ea, { roughness: 0.4, metalness: 0.3 }), STRIPE = M(0xb6bcc4, { roughness: 0.65 });
 function roundCabin(root) {
@@ -106,7 +91,7 @@ function roundCabin(root) {
     for (const x of [-1, 1]) mesh(root, ext(rrect(0.2, -0.2, 0.2, 0.08), 0.12, 0.02), MATS.Rubber_Bumper, x * 1.04, -2.38, z + Math.sign(z) * 0.07);
     mesh(root, BX(0.05, 1.05, 0.05), MATS.Metal_Dark, 0, -1.78, z * 0.97);
   }
-  for (const z of [-1.19, 1.19]) { const s = sign("SKIINGFRENCH", 1.0, 0.13); s.position.set(0, -2.92, z + Math.sign(z) * 0.035); if (z < 0) s.rotation.y = Math.PI; root.add(s); }
+  for (const z of [-1.19, 1.19]) { const s = sign(1.0, 0.13); s.position.set(0, -2.92, z + Math.sign(z) * 0.035); if (z < 0) s.rotation.y = Math.PI; root.add(s); }
   for (const x of [-1.05, 1.05]) for (const z of [-1, 1]) mesh(root, BX(0.09, 1.0, 0.11), MATS.Cabin_Body, x, -2.02, z);
   for (const x of [-1.02, 1.02]) mesh(root, CYL(0.02, 0.02, 1.9, 6).rotateX(Math.PI / 2), MATS.Metal_Steel, x, -2.56, 0);   // main courante
   // neige sur le toit, en plaques
@@ -191,6 +176,55 @@ function grip(root) {
     mesh(w, CYL(0.062, 0.062, 0.05, 14).rotateZ(Math.PI / 2), MATS.Rubber_Grip);
     mesh(w, BX(0.056, 0.095, 0.022), LIGHT); mesh(w, BX(0.056, 0.022, 0.095), LIGHT); root.add(w);
   }
+}
+
+/* ---- Cabine 3S : grand tambour vitré, chariot à 8 roues sur les deux porteurs, pince sur le tracteur ---- */
+function make3s() {
+  const root = new THREE.Group(), B = MATS.Cabin_Body, D = MATS.Metal_Dark, S = MATS.Metal_Steel, G = MATS.Window_Glass, A = MATS.Cabin_Accent;
+  grip(root);
+  for (const x of [-0.55, 0.55]) {                                        // un balancier par porteur
+    mesh(root, BX(0.07, 0.17, 2.3), D, x - 0.14, 0.5, 0); mesh(root, BX(0.07, 0.17, 2.3), D, x + 0.14, 0.5, 0);
+    for (const z of [-0.85, -0.38, 0.38, 0.85]) {
+      const w = new THREE.Group(); w.position.set(x, 0.5, z); w.userData.roll = true;
+      mesh(w, CYL(0.16, 0.16, 0.13, 18).rotateZ(Math.PI / 2), MATS.Rubber_Grip);
+      for (const a of [0, 1.05, 2.1]) { const sp = mesh(w, BX(0.15, 0.25, 0.035), LIGHT); sp.rotation.x = a; }
+      mesh(w, CYL(0.045, 0.045, 0.36, 8).rotateZ(Math.PI / 2), S); root.add(w);
+    }
+    mesh(root, BX(0.36, 0.05, 2.3), D, x, 0.71, 0);
+  }
+  for (const z of [-0.6, 0.6]) mesh(root, BX(1.5, 0.13, 0.24), S, 0, 0.76, z);
+  mesh(root, tube([[-0.16, 0, 0], [-0.4, 0.06, 0], [-0.4, 0.5, 0], [-0.2, 0.74, 0]], 0.06, 14), D);   // la pince est reliée au chariot
+  mesh(root, tube([[0, 0.76, 0], [-0.62, 0.8, 0], [-0.94, 0.4, 0], [-0.98, -0.4, 0], [-0.68, -0.98, 0], [0, -1.08, 0]], 0.13, 30), D);   // suspente courbe
+  mesh(root, BX(1.9, 0.14, 0.5), D, 0, -1.14, 0);
+  const slab = (y0, y1, r, len) => ext(rrect(3.12, y0, y1, r), len, 0.06);
+  mesh(root, slab(-3.97, -3.32, 0.3, 4.5), B); mesh(root, slab(-1.6, -1.22, 0.17, 4.5), B);   // bas de caisse et toit
+  mesh(root, BX(2.86, 0.06, 4.4), D, 0, -3.86, 0);
+  const frame = rrect(3.18, -4.0, -1.2, 0.85); frame.holes.push(rrect(2.82, -3.72, -1.4, 0.68, new THREE.Path()));
+  const fg = ext(frame, 0.24, 0.05), pane = ext(rrect(2.86, -3.4, -1.42, 0.66), 0.02);
+  for (const z of [-2.28, 2.28]) {
+    const e = Math.sign(z);
+    mesh(root, fg, B, 0, 0, z); mesh(root, pane, G, 0, 0, z + e * 0.05);
+    mesh(root, BX(0.06, 2.1, 0.06), D, 0, -2.5, z + e * 0.06);
+    for (const x of [-1.2, 1.2]) mesh(root, ext(rrect(0.3, -0.24, 0.24, 0.1), 0.14, 0.03), MATS.Rubber_Bumper, x, -3.62, z + e * 0.12);
+    const s = sign(2.1, 0.23); s.position.set(0, -3.86, z + e * 0.14); if (z < 0) s.rotation.y = Math.PI; root.add(s);
+  }
+  for (const x of [-1.5, 1.5]) {
+    for (const z of [-2.18, -0.95, 0.95, 2.18]) mesh(root, BX(0.1, 1.9, 0.1), B, x, -2.45, z);
+    for (const z of [-1.57, 1.57]) { mesh(root, BX(0.035, 1.74, 1.16), G, x, -2.45, z); mesh(root, BX(0.05, 0.05, 1.16), S, x, -2.95, z); }
+    mesh(root, BX(0.05, 0.1, 4.4), A, x * 1.045, -3.36, 0); mesh(root, BX(0.05, 0.06, 4.4), A, x * 1.045, -1.56, 0);
+  }
+  const blob = new THREE.SphereGeometry(1, 10, 6);
+  for (const [x, z, sx, sz] of [[-0.55, -1.2, 0.7, 0.8], [0.6, -0.2, 0.65, 0.95], [-0.4, 1.1, 0.9, 0.75], [0.55, 1.65, 0.5, 0.4]]) mesh(root, blob, SNOW, x, -1.2, z).scale.set(sx, 0.07, sz);
+  mesh(root, BX(1.1, 0.16, 1.4), D, 0, -1.13, 0);
+  for (const x of [-1.1, 1.1]) for (const z of [-1.55, 1.55]) { mesh(root, BX(0.52, 0.12, 1.15), MATS.Interior_Seat, x, -3.35, z); mesh(root, BX(0.1, 0.62, 1.15), MATS.Interior_Seat, x * 1.2, -3.0, z); mesh(root, BX(0.06, 0.4, 0.06), D, x, -3.63, z); }
+  for (const z of [-0.5, 0.5]) mesh(root, CYL(0.025, 0.025, 2.3, 8), S, 0, -2.55, z);
+  for (const x of [-1.56, 1.56]) for (const e of [-1, 1]) {                 // portes coulissantes (2 vantaux par côté)
+    const h = new THREE.Group(); h.position.set(x, 0, e * 0.92); h.userData.leaf = true;
+    mesh(h, BX(0.035, 1.76, 0.9), G, 0, -2.45, -e * 0.46);
+    for (const y of [-3.31, -1.6]) mesh(h, BX(0.07, 0.07, 0.9), D, 0, y, -e * 0.46);
+    mesh(h, BX(0.07, 1.78, 0.05), S, 0, -2.45, -e * 0.9); root.add(h);
+  }
+  return root;
 }
 
 /* fusion par matière (un appel de dessin par matière et par pièce mobile) : indispensable sur téléphone */
