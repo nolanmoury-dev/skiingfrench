@@ -1754,8 +1754,7 @@ skiers.onAccident = (s, p) => { fleet.alert(s, p); audio.sfx("alarm", 0.7); if (
 skiers.onUnattended = () => { earn("Amendes", -1500); toast("⚠ Un blessé est parti sans secours : −1 500 €"); };
 let uiT = 0, simT = 0;
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);
+function frame(dt) {
   if (intro) introStep(dt);
   if (mode === "fps") { if (ride) rideStep(dt); else if (!overlayOpen()) walk(dt); updateSkis(); }
   else {
@@ -1814,6 +1813,28 @@ renderer.setAnimationLoop(() => {
   help(); updatePrompt(); if (mont.active && (mode === "fps" || build || pbuild || ebuild)) mont.stop(); mont.tick(dt);
   gfx.update(dt, { skyColor: sky, sunColor: sun.color, night: nightT, storm: wx.dark, summer: seasonT > 0.5, focus: c0, dist: mode === "fps" ? 70 : camera.position.distanceTo(controls.target) });
   renderer.render(scene, camera);
+}
+/* Une erreur dans le jeu ne doit plus figer l'image : on dessine quand même et on affiche le message. */
+let errBox = null;
+function gameAlert(text, reload) {
+  if (!errBox) {
+    errBox = document.createElement("div");
+    errBox.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:400;background:#7a1220;color:#fff;border-radius:10px;padding:10px 12px;font:12px system-ui,sans-serif;word-break:break-word";
+    document.body.append(errBox);
+  }
+  errBox.textContent = text; errBox.onclick = reload ? () => location.reload() : () => { errBox.remove(); errBox = null; };
+}
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  try { frame(dt); } catch (e) {
+    console.error(e);
+    gameAlert("Erreur du jeu (fais une capture) : " + e.message + " | " + String(e.stack || "").split("\n").slice(0, 3).join(" ").replace(/https?:\/\/[^/]+\//g, ""));
+    renderer.render(scene, camera);
+  }
+});
+renderer.domElement.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault(); try { localStorage.setItem("sf_gfx_low", "1"); } catch {}
+  gameAlert("La carte graphique du téléphone a lâché. Touche ici pour recharger : les graphismes seront allégés.", true);
 });
 
 
