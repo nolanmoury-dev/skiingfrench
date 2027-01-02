@@ -60,6 +60,7 @@ function pmesh(set, name, m, centered) {
   if (centered) o.position.copy(p.c); o.castShadow = true; return o;
 }
 const BOXG = new THREE.BoxGeometry(1, 1, 1);
+const TEL = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 const SHELL = new THREE.MeshStandardMaterial({ emissive: 0x0b0e13, vertexColors: true, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
 const SHELL_GLASS = new THREE.MeshStandardMaterial({ color: 0x27405e, metalness: 0.75, roughness: 0.08, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false });
 const quadGeo = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...d], 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(12, 2)); g.computeVertexNormals(); return g; };
@@ -295,6 +296,7 @@ export class Lift {
     /* véhicules (avec leurs pièces animées) */
     const add = (cab = false) => {
       const g = T.model ? makeModel(cab ? "cabin" : T.model) : TPL[k].clone(); this.group.add(g); this.nameCabin(g);
+      if (TEL) g.traverse((c) => { c.castShadow = false; });   // téléphone : pas d'ombre pour chaque véhicule
       const o = { g, cab, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [], wheels: [], rolls: [], pa: 0, pw: 0 };
       g.traverse((c) => { if (c.userData.jaw) o.jaws.push(c); if (c.userData.bar) o.bars.push(c); if (c.userData.door) o.doors.push(c); if (c.userData.leaf) o.leaves.push(c); if (c.userData.wheel) o.wheels.push(c); if (c.userData.roll) o.rolls.push(c); });
       return o;
@@ -869,6 +871,7 @@ export class Lift {
 
   update(dt, time) {
     if (lifthooks.eye) { const e = lifthooks.eye, lim = 120 * 120; this.details.forEach((d, i) => { const p = i ? this.B : this.A; d.visible = (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < lim && e.y - this.h(p.x, p.z) < 60; }); }
+    if (lifthooks.eye && TEL) { const e = lifthooks.eye; for (const o of this.veh || []) { const q = o.g.position; o.g.visible = (e.x - q.x) ** 2 + (e.y - q.y) ** 2 + (e.z - q.z) ** 2 < 330 * 330; } }   // téléphone : véhicules lointains non dessinés
     if (this.brk) this.brkStep(dt); else this.passTick();
     this.gateStep(dt);
     const { T, L } = this, k = T.kind, target = this.running && !this.emergency ? this.speedPct / 100 : 0;
@@ -1078,3 +1081,4 @@ export class Lift {
   toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}), ...(this.closed ? { cl: 1 } : {}), ...(this.color ? { col: this.color } : {}) }; }
   dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
+
