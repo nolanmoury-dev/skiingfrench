@@ -3,7 +3,7 @@
 const STEP = 12, LINK = 22, ENDLINK = 55, DIRECT = 30, MAXJOIN = 160;
 
 export class Reseau {
-  constructor(h) { this.h = h; this.sig = ""; this.nodes = []; this.cache = new Map(); }
+  constructor(h) { this.h = h; this.sig = ""; this.budget = 3; this.nodes = []; this.cache = new Map(); }
   sync(pistes) {
     let sig = pistes.length + ":"; for (const p of pistes) sig += p.uid + ",";
     if (sig === this.sig) return; this.sig = sig; this.cache.clear();
@@ -61,7 +61,7 @@ export class Reseau {
     const a = this.nearest(x, z); if (a < 0) return null;
     const t = this.nearest(tx, tz, 1e4), k = a + ">" + t;
     let ids = this.cache.get(k);
-    if (!ids) { if (this.cache.size > 600) this.cache.clear(); this.cache.set(k, (ids = this.search(a, tx, tz))); }
+    if (!ids) { if (this.budget <= 0) return undefined; this.budget--; if (this.cache.size > 600) this.cache.clear(); this.cache.set(k, (ids = this.search(a, tx, tz))); }
     return ids.map((i) => this.nodes[i]);
   }
 }
