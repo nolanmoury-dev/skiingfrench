@@ -163,7 +163,9 @@ function skyMaterial() {
 export class Graphics {
   constructor(renderer, scene, camera, sun) {
     const low = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 1;
-    const maxPR = Math.min(devicePixelRatio, low ? 2 : 1.75), minPR = Math.min(devicePixelRatio, low ? 1.4 : 1);   // jamais sous minPR : sinon l'image devient pixelisée
+    let weak = false; try { weak = localStorage.getItem("sf_gfx_low") === "1"; } catch {}          // la carte graphique a déjà lâché une fois
+    const maxPR = Math.min(devicePixelRatio, weak ? 1.2 : low ? 1.6 : 1.75), minPR = Math.min(devicePixelRatio, weak ? 1 : low ? 1.25 : 1);   // sur téléphone, moins de pixels = bien moins de mémoire
+    if (weak) renderer.shadowMap.enabled = false;
     renderer.setPixelRatio(maxPR);
     Object.assign(this, { low, maxPR, minPR, pr: maxPR, frames: 0, time: 0, frame: 0, shiny: new Set(), renderer, scene, camera, sun, t: 0, scan: 0, envKey: "", env: null, envT: 0, shadowHalf: 0 });
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.92;
