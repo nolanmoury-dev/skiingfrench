@@ -135,9 +135,10 @@ function makeSled() {
   g.userData = { pat }; return g;
 }
 const staffGeo = {};
+const staffSkin = (pose) => skierGeo(pose, { jacket: 0xd8323b, helmet: 0xf4f7fb, pants: 0x1d2433, lens: 0xf2a11c, ski: 0x23272e, bag: true, noSki: true });   // tenue des secouristes
 function makeStaff(seated) {
   const k = seated ? "s" : "n";
-  staffGeo[k] ||= skierGeo(seated ? "seat" : "stand", { jacket: 0xd8323b, helmet: 0xf4f7fb, pants: 0x1d2433, lens: 0xf2a11c, ski: 0x23272e, bag: true, noSki: true });
+  staffGeo[k] ||= staffSkin(seated ? "seat" : "stand");
   const m = new THREE.Mesh(staffGeo[k], new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })); m.castShadow = true;
   const c = cross(0.34, "#fff"); c.position.set(0, seated ? 0.92 : 1.24, seated ? 0.17 : 0.19); m.add(c); const c2 = c.clone(); c2.position.z = -c.position.z; c2.rotation.y = PI; m.add(c2);
   return m;
@@ -439,7 +440,7 @@ export class Fleet {
     st.y = this.h(st.x, st.z); return d;
   }
   rideStaff(v, st) {
-    if (!st.seated) { st.seated = true; st.m.geometry = staffGeo.s || (staffGeo.s = bodyGeo(0xd8323b, true, 0xf4f7fb, true)); }
+    if (!st.seated) { st.seated = true; st.m.geometry = staffGeo.s || (staffGeo.s = staffSkin("seat")); }
     const o = 0.35 - st.ride * 0.8, s = Math.sin(v.hd), c = Math.cos(v.hd);
     st.x = v.x + s * (-0.15 + -st.ride * 0.7); st.z = v.z + c * (-0.15 + -st.ride * 0.7); st.y = v.y + 0.42; st.hd = v.hd; st.rideY = true;
     st.m.position.set(st.x, st.y, st.z); st.m.rotation.set(v.pitch || 0, v.hd, v.roll || 0, "YXZ");
