@@ -4,6 +4,31 @@ import { propParts, POLE } from "./props.js";
 import { skierGeo } from "./skiermodels.js";
 import { Reseau } from "./parcours.js";
 let pisteSeq = 0;
+const TEL = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+/* peinture au sol : traits pulvérisés (grain irrégulier, bords doux) */
+let paintTex = null;
+function sprayTex() {
+  if (paintTex) return paintTex;
+  const c = document.createElement("canvas"); c.width = 32; c.height = 128; const g = c.getContext("2d");
+  for (let i = 0; i < 1500; i++) {
+    const r = (k) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const x = 16 + (r(1) + r(2) + r(3) - 1.5) * 13, y = 10 + r(4) * 74;
+    g.fillStyle = `rgba(255,255,255,${(0.35 + 0.6 * r(5)) * Math.min(1, (y - 10) / 12, (84 - y) / 12)})`; g.beginPath(); g.arc(x, y, 0.8 + 1.8 * r(6), 0, 6.3); g.fill();
+  }
+  paintTex = new THREE.CanvasTexture(c); paintTex.wrapS = paintTex.wrapT = THREE.RepeatWrapping; paintTex.colorSpace = THREE.SRGBColorSpace; paintTex.anisotropy = 4;
+  return paintTex;
+}
+/* jalon léger (téléphone) : mât coloré et tête orange, 40 triangles au lieu de plusieurs centaines */
+const lightPole = {};
+function markerParts(lv) {
+  if (!lightPole[lv]) {
+    const a = new THREE.CylinderGeometry(0.09, 0.09, 1.9, 5, 1, true); a.translate(0, 0.95, 0);
+    const b = new THREE.CylinderGeometry(0.16, 0.16, 0.5, 5); b.translate(0, 2.1, 0);
+    const geo = mergeGeometries([paint(a, LEVELS[lv].c), paint(b, 0xff7a1a)]);
+    lightPole[lv] = [{ geo, mat: new THREE.MeshLambertMaterial({ vertexColors: true }) }];
+  }
+  return lightPole[lv];
+}
 
 /* ---------- Niveaux de pistes et de skieurs ---------- */
 export const LEVELS = [
@@ -63,15 +88,34 @@ export class Piste {
     }
     this.geos = [g, this._gg]; this.inst = []; this.uid = ++pisteSeq; this.rmat.visible = false;   // le ruban sert seulement à cliquer sur la piste
     const poles = [], danger = [];                                          // piquets de couleur (bord gauche) et piquets danger
-    const gap = total / Math.max(1, Math.round(total / 20));                   // jalons à intervalle régulier (≈ 20 m), des deux côtés
+    const gap = total / Math.max(1, Math.round(total / 42));                   // jalons réguliers (≈ 42 m), des deux côtés
     for (let k = 0; k * gap <= total + 0.1; k++) {
       const f = clamp((k * gap) / this.ds, 0, N - 0.001), i = Math.floor(f), t = f - i, o = PW / 2 + 0.5;
       const x = lerp(P[i].x, P[i + 1].x, t), z = lerp(P[i].z, P[i + 1].z, t), nx = lerp(this.nx[i], this.nx[i + 1], t), nz = lerp(this.nz[i], this.nz[i + 1], t);
       poles.push([x + nx * o, z + nz * o, Math.atan2(-nx, -nz)], [x - nx * o, z - nz * o, Math.atan2(nx, nz)]);
-      if (sl[i] > 0.4 && k % 4 === 2) danger.push([x - nx * (o + 0.8), z - nz * (o + 0.8), Math.atan2(nx, nz)]);
+      if (sl[i] > 0.4 && k % 2 === 1) danger.push([x - nx * (o + 0.8), z - nz * (o + 0.8), Math.atan2(nx, nz)]);
     }
     const e = N; for (const sg of [1, -1]) danger.push([P[e].x + this.nx[e] * (PW / 2 + 0.7) * sg, P[e].z + this.nz[e] * (PW / 2 + 0.7) * sg, Math.atan2(-this.nx[e] * sg, -this.nz[e] * sg)]);
     this.poles = poles; this.danger = danger; this.buildPoles();
+    { // marquage peint sur les deux bords : net vu du ciel, discret au ras du sol
+      const pos = [], uv = [], idx = [], W2 = 0.9;
+      [-1, 1].forEach((sg, side) => {
+        P.forEach((p, i) => {
+          for (const e of [-W2, W2]) { const o = sg * (PW / 2 - 0.8) + e, x = p.x + this.nx[i] * o, z = p.z + this.nz[i] * o; pos.push(x, h(x, z) + 0.6, z); uv.push(e < 0 ? 0 : 1, (i * this.ds) / 11); }
+          if (i) { const a = side * P.length * 2 + (i - 1) * 2, b = a + 2; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+        });
+      });
+      const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); pg.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); pg.setIndex(idx); pg.computeVertexNormals(); pg.computeBoundingSphere();
+      this.paintMat = new THREE.MeshLambertMaterial({ map: sprayTex(), color: LEVELS[lv].c, emissive: LEVELS[lv].c, emissiveIntensity: 0.25, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+      const pm = new THREE.Mesh(pg, this.paintMat); pm.renderOrder = 3; pm.frustumCulled = false; this.group.add(pm); this.geos.push(pg);
+      const bs = pg.boundingSphere;
+      pm.onBeforeRender = (r, sc, cam) => {                                    // selon la caméra : peinture plus forte de haut, jalons masqués au loin
+        const e = cam.position, up = clamp((e.y - h(e.x, e.z) - 12) / 110, 0, 1);
+        this.paintMat.opacity = 0.14 + 0.66 * up;
+        const near = e.distanceTo(bs.center) - bs.radius < (TEL ? 260 : 650);
+        for (const m of this.inst) m.visible = near;
+      };
+    }
     const sx = P[0].x + this.nx[0] * (PW / 2 + 1.5), sz = P[0].z + this.nz[0] * (PW / 2 + 1.5), sy = h(sx, sz);   // panneau de départ
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.2, 6), new THREE.MeshStandardMaterial({ color: 0x23272e }));
     post.position.set(sx, sy + 1.6, sz);
@@ -88,9 +132,11 @@ export class Piste {
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(1, 1, 1), V = new THREE.Vector3();
     for (const [name, list] of [[POLE[this.lv], this.poles], ["piquet_danger_noir_orange", this.danger]]) {
       if (!list.length) continue;
-      for (const { geo, mat } of propParts(name)) {
-        const im = new THREE.InstancedMesh(geo, mat, list.length); im.castShadow = list.length < 90; im.frustumCulled = false;
+      for (const { geo, mat } of TEL && list === this.poles ? markerParts(this.lv) : propParts(name)) {
+        const im = new THREE.InstancedMesh(geo, mat, list.length); im.castShadow = !TEL && list.length < 40;
+        S.setScalar(list === this.poles ? 1.35 : 1);                              // plus grands : on les voit de loin
         list.forEach(([x, z, yaw], i) => { Q.setFromAxisAngle(Y, yaw); M.compose(V.set(x, this.h(x, z), z), Q, S); im.setMatrixAt(i, M); });
+        im.computeBoundingSphere();
         this.group.add(im); this.inst.push(im);
       }
     }
@@ -103,7 +149,7 @@ export class Piste {
     this.groomMesh.geometry.setDrawRange(0, Math.floor(prog * n) * (this.cols - 1) * 6); this.gmat.opacity = level;
   }
   setLevel(lv) {
-    const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c);
+    const ch = this.lv !== lv; this.lv = lv; if (ch && this.poles) this.buildPoles(); this.rmat.color.setHex(LEVELS[lv].c); this.pmat.color.setHex(LEVELS[lv].c); this.paintMat?.color.setHex(LEVELS[lv].c); this.paintMat?.emissive.setHex(LEVELS[lv].c);
     this.rmat.opacity = 0.1;                                                 // simple voile : la piste ne « bave » plus sur la neige
     if (!this.custom) this.name = `Piste ${LEVELS[lv].name} ${this.n}`;      // un nom choisi par le joueur est conservé quand la couleur change
   }
@@ -117,7 +163,7 @@ export class Piste {
   get start() { return this.path[0]; }
   get end() { return this.path[this.path.length - 1]; }
   toJSON() { return { ...(this.custom ? { nm: this.name } : {}), lv: this.lv, pts: this.ctrl.map((p) => [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10]) }; }
-  dispose() { this.gmat.map.dispose(); this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); this.gmat.dispose(); }
+  dispose() { this.gmat.map.dispose(); this.geos.forEach((g) => g.dispose()); this.rmat.dispose(); this.pmat.dispose(); this.paintMat.dispose(); this.gmat.dispose(); }
 }
 
 /* ---------- Silhouette de skieur (géométrie fusionnée, couleurs par sommet) ---------- */
@@ -302,7 +348,8 @@ export class Skiers {
   travel(s, tx, tz, sp, dt) {
     const R = this.reseau; let t = s.rt;
     if (!t || t.sig !== R.sig || Math.hypot(t.tx - tx, t.tz - tz) > 20) {
-      const pts = R.route(s.x, s.z, tx, tz); t = s.rt = { sig: R.sig, tx, tz, pts, i: 0, off: rnd(-PW / 4, PW / 4) };
+      const pts = R.route(s.x, s.z, tx, tz); if (pts === undefined) { s.slide = false; return 1e4; }      // son itinéraire sera calculé à une image suivante
+      t = s.rt = { sig: R.sig, tx, tz, pts, i: 0, off: rnd(-PW / 4, PW / 4) };
     }
     t.tx = tx; t.tz = tz; s.slide = false;
     const pts = t.pts;
@@ -410,7 +457,7 @@ export class Skiers {
 
   update(dt, min) {
     const lifts = this.getLifts(), pistes = this.getPistes();
-    this.min = min; this.reseau.sync(pistes);
+    this.min = min; this.reseau.sync(pistes); this.reseau.budget = TEL ? 1 : 3;
     const { open, close } = this.sched, NIGHT = Math.min(1439, close + 150), CLOSE = Math.max(open + 60, close - 180), OPEN = open;
     const day = min >= OPEN && min < NIGHT;
     const a = this.attraction(lifts, pistes); this.lastA = a;
@@ -536,3 +583,4 @@ export class Skiers {
     if (s.d >= p.len - 2) { s.snow = false; s.st = "choose"; s.lean = 0; s.piste = null; s.atTop = false; }
   }
 }
+
