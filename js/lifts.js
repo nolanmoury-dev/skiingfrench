@@ -83,7 +83,7 @@ function gBar(a, b, t, col) {
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())); g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); return { g, col };
 }
 let _SHG = null;
-const MECH = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.25, roughness: 0.55, emissive: 0x23262b, side: THREE.DoubleSide }), LAMP = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
+const MECH = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.25, roughness: 0.55, emissive: 0x363b43, side: THREE.DoubleSide }), LAMP = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
 function sheaveGeo() {                                    // galet : bandage noir, moyeu clair, 3 bras (on voit qu'il tourne)
   if (_SHG) return _SHG; const parts = [], cylX = (r, w, col) => { const g = new THREE.CylinderGeometry(r, r, w, 20); g.rotateZ(Math.PI / 2); return { g, col }; };
   parts.push(cylX(0.22, 0.1, 0x1b1d22), cylX(0.14, 0.118, 0xcfd6de));
@@ -95,7 +95,28 @@ const pbox = (w, h, d, m, x, y, z) => { const o = new THREE.Mesh(BOXG, m); o.sca
 
 const sm = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
-const DROP = 0.55;                                   // la cabine débrayée descend sur le rail de gare
+function tyreGeo() {
+  const cyl = (r, w, x, col, seg) => { const g = new THREE.CylinderGeometry(r, r, w, seg); g.rotateZ(Math.PI / 2); g.translate(x, 0, 0); return { g, col }; };
+  const tor = new THREE.TorusGeometry(0.122, 0.048, TEL ? 5 : 7, TEL ? 12 : 16); tor.rotateY(Math.PI / 2);
+  const parts = [{ g: tor, col: 0x16181c }, cyl(0.095, 0.07, 0, 0xc9d0d8, 14), cyl(0.03, 0.12, 0, 0x2a2e35, 8), cyl(0.09, 0.03, -0.11, 0x6a727e, 12)];
+  for (let i = 0; i < 3; i++) { const g = new THREE.BoxGeometry(0.075, 0.03, 0.17); g.rotateX((i * Math.PI) / 3); parts.push({ g, col: 0x3a4049 }); }
+  return mergeParts(parts);
+}
+const _m4 = new THREE.Matrix4(), _q4 = new THREE.Quaternion(), _qx = new THREE.Quaternion(), _p4 = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _yAxis = new THREE.Vector3(0, 1, 0), _xAxis = new THREE.Vector3(1, 0, 0);
+const DROP = 0.55;
+/* tête de pince : plaque sur laquelle les pneus appuient, ressorts et galets de guidage */
+let _head = null;
+function gripHead() {
+  if (!_head) {
+    const parts = [gBox(0.6, 0.035, 0.62, 0, 0.33, 0, 0x8d96a2), gBox(0.62, 0.012, 0.64, 0, 0.352, 0, 0x2a2e35), gBox(0.12, 0.1, 0.4, 0, 0.27, 0, 0x2a2e35)];
+    for (const z of [-0.22, 0.22]) {
+      for (let i = 0; i < 4; i++) { const g = new THREE.TorusGeometry(0.055, 0.014, 5, 10); g.rotateX(Math.PI / 2); g.translate(0, 0.16 + i * 0.035, z); parts.push({ g, col: 0xe0a81c }); }
+      for (const x of [-0.22, 0.22]) { const g = new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10); g.rotateZ(Math.PI / 2); g.translate(x, 0.24, z * 1.25); parts.push({ g, col: 0x16181c }, gBox(0.16, 0.025, 0.04, x * 0.6, 0.27, z * 1.25, 0x8d96a2)); }
+    }
+    _head = mergeParts(parts);
+  }
+  const m = new THREE.Mesh(_head, MECH); m.userData.head = true; return m;
+}                                   // la cabine débrayée descend sur le rail de gare
 
 function ribbon(pts, perp, half, m) {
   const pos = [], idx = [];
@@ -296,6 +317,7 @@ export class Lift {
     /* véhicules (avec leurs pièces animées) */
     const add = (cab = false) => {
       const g = T.model ? makeModel(cab ? "cabin" : T.model) : TPL[k].clone(); this.group.add(g); this.nameCabin(g);
+      if (T.detach && !T.s3) g.add(gripHead());
       if (TEL) g.traverse((c) => { c.castShadow = false; });   // téléphone : pas d'ombre pour chaque véhicule
       const o = { g, cab, u: 0, open: 0, jaws: [], bars: [], doors: [], leaves: [], wheels: [], rolls: [], pa: 0, pw: 0 };
       g.traverse((c) => { if (c.userData.jaw) o.jaws.push(c); if (c.userData.bar) o.bars.push(c); if (c.userData.door) o.doors.push(c); if (c.userData.leaf) o.leaves.push(c); if (c.userData.wheel) o.wheels.push(c); if (c.userData.roll) o.rolls.push(c); });
@@ -432,15 +454,16 @@ export class Lift {
     if (deb) this.shell(n, P, Z, own);
     else n.add(own(pbox(2 * P + 0.8, 0.3, 2 * Z, PM.white, 0, 5.95, 0)), pbox(2 * P + 0.9, 0.12, 2 * Z + 0.1, PM.navy, 0, 5.77, 0));        // toit au-dessus du câble
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) n.add(own(pbox(0.3, deb ? 5.5 : 5.75, 0.3, PM.steel, sx * P, deb ? 2.75 : 2.87, sz * (Z - 0.4))));
-    if (deb) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
+    if (deb && this.T.s3) for (const nm of PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu"))) {
       const o = pmesh(set, nm, PM.rubber, true); o.position.x = (nm.includes("_L_") ? -1 : 1) * R0; n.add(o);     // pneus sous les pinces : leur vitesse = celle du véhicule en gare
       this.spin.push({ o, a: "x", k: 0.16 / (0.24 * sc) });
-    } else {
+    } else if (!deb) {
       for (const nm of ["Poulie_Renvoi_L", "Poulie_Renvoi_R"]) { const o = pmesh(set, nm, PM.steel, true); o.position.x = (nm.endsWith("L") ? -1 : 1) * R0; n.add(o); this.spin.push({ o, a: "y", k: 1 / (0.45 * sc) }); }
       const cab = pmesh(set, "GareFixe_CabaneOperateur", PM.red); cab.position.x = -(P + 1.2) + 2.1; n.add(own(cab)); n.add(pmesh(set, "Tapis_Embarquement", PM.dark));
     }
     this.mechanism(n, { deb, end, R0, z0, P, Z, sc });
     this.casing(n, { end, R0, z0, P, Z });
+    if (deb && !this.T.s3) this.tyreTrain(n, { R0, z0, Z });
     g.add(n);
   }
 
@@ -475,13 +498,14 @@ export class Lift {
       for (let z = -Z + 0.3; z < Z - 1.3; z += 1.2) parts.push(gBar([s * (P - 0.05), 5.5, z], [s * (P - 0.05), 6.0, z + 0.6], 0.07, BLUE), gBar([s * (P - 0.05), 6.0, z + 0.6], [s * (P - 0.05), 5.5, z + 1.2], 0.07, BLUE));
       // train de galets sur poutre inclinée à l'entrée de la ligne
       const a = [s * R0, 5.55, -Z - 0.55], b = [s * R0, 4.95, -Z + 2.3];
-      parts.push(gBar(a, b, 0.17, STEEL), gBar([s * R0, 6.0, -Z + 0.2], [s * R0, 5.3, -Z + 0.6], 0.13, STEEL), gBar([s * R0, 6.0, -Z + 2.2], [s * R0, 5.0, -Z + 2.0], 0.13, STEEL));
+      if (this.T.s3 || !this.T.detach) { parts.push(gBar(a, b, 0.17, STEEL), gBar([s * R0, 6.0, -Z + 0.2], [s * R0, 5.3, -Z + 0.6], 0.13, STEEL), gBar([s * R0, 6.0, -Z + 2.2], [s * R0, 5.0, -Z + 2.0], 0.13, STEEL));
       for (let i = 0; i < 6; i++) {
         const t = (i + 0.25) / 5.6, z = a[2] + (b[2] - a[2]) * t, y = a[1] + (b[1] - a[1]) * t - 0.3;
         const o = new THREE.Mesh(sheaveGeo(), PYM); o.position.set(s * R0, y, z); n.add(o); this.spin.push({ o, a: "x", k: (s * 1.2) / 0.22 });
         parts.push(gBox(0.07, 0.3, 0.09, s * (R0 - 0.13), y + 0.15, z, BLACK));
       }
-      for (let z = -Z + 2.8; z < Z - 2.9; z += 0.62) {                 // pneus du lanceur au-dessus du rail
+      }
+      for (let z = -Z + 2.8; this.T.s3 && z < Z - 2.9; z += 0.62) {                 // pneus du lanceur au-dessus du rail
         const t = new THREE.TorusGeometry(0.18, 0.085, 6, 12); t.rotateY(Math.PI / 2); t.translate(s * (R0 + 0.3), 5.02, z); parts.push({ g: t, col: TYRE }, gBox(0.2, 0.07, 0.07, s * (R0 + 0.42), 5.02, z, STEEL), gBox(0.05, 0.4, 0.05, s * (R0 + 0.52), 5.22, z, BLUE));
       }
     }
@@ -574,7 +598,7 @@ export class Lift {
     const rim = new THREE.TorusGeometry(R0 - 0.1, 0.11, 8, 40); rim.rotateX(Math.PI / 2);          // grande poulie : jante + rayons, on voit à travers
     const spokes = [{ g: rim, col: S }]; for (let i = 0; i < 6; i++) { const g = new THREE.BoxGeometry(0.13, 0.1, R0 * 2 - 0.3); g.rotateY((i * Math.PI) / 6); spokes.push({ g, col: i % 3 === 0 ? Y : S }); }
     spokes.push(gCyl(0.34, 0.34, 0.22, 0, 0, 0, D));
-    spinner(spokes, 0, 4.32, z0, "y", 1 / r);
+    spinner(spokes, 0, deb && !this.T.s3 ? 4.74 : 4.32, z0, "y", 1 / r);
     if (end > 0) {                                        // gare motrice : réducteur, moteur électrique, frein à disque
       parts.push(gBox(1.0, 0.62, 0.95, 0, 5.12, z0, B), gBox(1.12, 0.08, 1.07, 0, 5.45, z0, D));
       parts.push(cylZ(0.11, 0.7, 0, 5.12, z0 - 0.8, C), cylZ(0.4, 1.1, 0, 5.12, z0 - 1.9, Y));
@@ -593,7 +617,7 @@ export class Lift {
         parts.push(gBar([s * (R0 - 0.2), 4.57, z], [s * 0.75, 5.55, z], 0.07, D));
       }
       parts.push(gBox(0.08, 0.14, 2.3, s * (R0 - 0.18), 4.57, -Z + 1.32, D));
-      if (deb) {                                          // transmission : une poulie par pneu, reliées par des courroies
+      if (deb && this.T.s3) {                             // transmission : une poulie par pneu, reliées par des courroies
         const zs = PARTS.deb.map((x) => x[0]).filter((x) => x.startsWith("Pneu") && x.includes("_L_")).map((x) => part("deb", x).c.z);
         zs.forEach((z, i) => {
           spinner([{ g: new THREE.CylinderGeometry(0.19, 0.19, 0.09, 14).rotateZ(Math.PI / 2), col: C }, gBox(0.11, 0.3, 0.05, 0, 0, 0, D)], s * (R0 - 0.2), 4.95, z, "x", 0.8 / sc);
@@ -610,16 +634,77 @@ export class Lift {
   /* capot sous la mécanique : d'en bas on ne voit que le rail et le câble ; l'échelle monte sur la passerelle, d'où on voit tout */
   casing(n, { end, R0, z0, P, Z }) {
     const y = this.T.s3 ? 5.16 : 4.66, x = R0 + 0.55, lz = Z - 0.75, S = 0xb7bec7, parts = [];
-    parts.push(gBox(2 * x, 0.08, 2 * Z - 0.5, 0, y, 0, 0xd5dbe2));
-    for (const s of [-1, 1]) parts.push(gBox(0.09, 0.17, 2 * Z - 0.4, s * x, y, 0, 0x1d232c), gBox(0.06, 0.66, 2 * Z - 0.5, s * x, y + 0.36, 0, 0x8d96a2), gBox(0.09, 0.06, 2 * Z - 0.4, s * x, y + 0.7, 0, 0x1d232c));   // joue qui cache les pneus
-    for (const e of [-1, 1]) parts.push(gBox(2 * x, 0.17, 0.09, 0, y, e * (Z - 0.25), 0x1d232c));
-    parts.push(gCyl(R0 - 0.5, R0 - 0.6, 0.1, 0, 4.19, z0, 0xcfd6de, 32), gCyl(0.5, 0.5, y - 4.2, 0, (y + 4.2) / 2, z0, 0x8d96a2, 16));   // cache de poulie
-    parts.push(gBox(P - x + 0.3, 0.07, 0.9, (P + x - 0.3) / 2, y, lz - 0.2, 0x8f98a5));                                            // passerelle vers l'échelle
+    const in0 = x - 0.05, out = P - 0.3, mid = (in0 + out) / 2, wide = out - in0;                  // passerelle ouverte : la mécanique reste visible
+    for (let z = -Z + 0.4; z < Z - 0.3; z += 0.55) parts.push(gBox(wide, 0.025, 0.06, mid, y, z, 0x8f98a5));
+    for (const xx of [in0, out]) parts.push(gBox(0.06, 0.09, 2 * Z - 0.6, xx, y - 0.04, 0, 0x1d232c));
+    parts.push(gBox(0.04, 0.04, 2 * Z - 0.6, in0, y + 0.95, 0, 0xf2c014));
+    for (let z = -Z + 0.4; z <= Z - 0.4; z += 1.5) parts.push(gBox(0.035, 0.95, 0.035, in0, y + 0.47, z, 0xf2c014));
+    parts.push(gBox(P - out + 0.1, 0.07, 0.9, (P + out) / 2 - 0.05, y, lz - 0.2, 0x8f98a5));      // palier en haut de l'échelle
     for (const dx of [-0.28, 0.02]) parts.push(gBox(0.05, y + 1.0, 0.05, P + dx, (y + 1.0) / 2, lz, S));
     for (let h = 0.5; h < y; h += 0.33) parts.push(gBox(0.3, 0.035, 0.035, P - 0.13, h, lz, 0xf2c014));
     const g = mergeParts(parts); this.own.push(g); const o = new THREE.Mesh(g, SHELL); o.receiveShadow = true; o.userData.lift = this; this.pick.push(o); n.add(o);
-    for (let i = -2; i <= 2; i++) for (const s of [-1, 1]) { const lamp = new THREE.Mesh(BOXG, LAMP); lamp.scale.set(0.08, 0.03, 0.7); lamp.position.set(s * (R0 - 0.9), y - 0.055, i * (Z / 2.8)); n.add(lamp); }
-    (this.climbs ||= []).push({ n, y: y + 0.04, foot: new THREE.Vector3(P - 0.13, 0, lz - 0.5), top: new THREE.Vector3(x - 0.35, 0, lz - 0.8), x0: -x + 0.25, x1: x - 0.25, z0: -Z + 0.5, z1: Z - 0.5 });
+        (this.climbs ||= []).push({ n, y: y + 0.04, foot: new THREE.Vector3(P - 0.13, 0, lz - 0.5), top: new THREE.Vector3(mid, 0, lz - 0.8), x0: in0 + 0.15, x1: out - 0.1, z0: -Z + 0.5, z1: Z - 0.5 });
+  }
+
+  /* ---- Train de pneus des gares débrayables : il freine la cabine à l'arrivée, la fait tourner, puis la relance.
+     Chaque pneu suit la hauteur de la pince, tourne à sa propre vitesse et entraîne le suivant par courroie. ---- */
+  tyreTrain(n, { R0, z0, Z }) {
+    const X = R0 - 0.17, pts = [];                                        // position locale (x, z), côté, angle
+    for (let z = -Z + 0.35; z < z0 - 0.1; z += 0.44) for (const s of [-1, 1]) pts.push({ x: s * X, z, yaw: s < 0 ? Math.PI : 0 });
+    const N = Math.round((Math.PI * X) / 0.44);
+    for (let i = 0; i <= N; i++) { const a = (i / N) * Math.PI; pts.push({ x: Math.cos(a) * X, z: z0 + Math.sin(a) * X, yaw: -a }); }
+    this.trains ||= []; this.trains.push({ n, pts, ready: false });
+  }
+  buildTrain(t) {
+    const { n, pts } = t, red = this.T.kind === "chair", FRAME = red ? 0xb3202a : 0x2857a0, parts = [];
+    n.updateWorldMatrix(true, false);
+    const c = new THREE.Vector3().setFromMatrixPosition(n.matrixWorld), isA = Math.hypot(c.x - this.A.x, c.z - this.A.z) < Math.hypot(c.x - this.B.x, c.z - this.B.z), C = isA ? this.A : this.B;
+    const cable = this.at(new THREE.Vector3(), isA ? 0 : this.L, 0).y, w = new THREE.Vector3(), ax = new THREE.Vector3(), down = new THREE.Vector3(0, -1, 0), tr = new THREE.Vector3();
+    for (const p of pts) {
+      w.set(p.x, 0, p.z).applyMatrix4(n.matrixWorld); w.x -= C.x; w.z -= C.z;
+      const qp = w.x * this.perp.x + w.z * this.perp.z, qf = w.x * this.fwd.x + w.z * this.fwd.z, into = isA ? qf : -qf;   // distance parcourue vers la ligne
+      const drop = this.grip(Math.max(0, into) + (Math.PI * this.r) / 2).drop, turnF = into < 0 ? qf : 0;
+      tr.copy(this.fwd).multiplyScalar(qp).addScaledVector(this.perp, -turnF).normalize();                                   // sens de marche sous ce pneu
+      ax.set(Math.cos(p.yaw), 0, -Math.sin(p.yaw)).transformDirection(n.matrixWorld);
+      p.dir = Math.sign(tr.dot(ax.cross(down))) || 1;
+      p.spd = 0.16 + 0.84 * Math.min(1, Math.max(0, 1 - drop / DROP));                                                       // rapide côté ligne, lent sur le quai
+      w.set(p.x, 0, p.z).applyMatrix4(n.matrixWorld); w.y = cable - drop + 0.52; p.y = n.worldToLocal(w).y; p.a = Math.random() * 6;
+    }
+    /* châssis : longerons, suspentes des axes et courroies d'un pneu au suivant */
+    const inner = (p, d, dy) => [p.x - d * Math.cos(p.yaw), p.y + dy, p.z + d * Math.sin(p.yaw)];   // décalé vers le centre de la gare
+    const rows = [pts.filter((p) => p.yaw === 0 && p.x > 0), pts.filter((p) => p.yaw === Math.PI), pts.filter((p) => p.yaw <= 0 && p.z >= pts[pts.length - 1].z - 0.01)];
+    for (const row of rows) for (let i = 0; i < row.length; i++) {
+      const p = row[i], q = row[i - 1];
+      parts.push(gBar(inner(p, 0.16, 0), inner(p, 0.36, 0.42), 0.06, FRAME), gCyl(0.035, 0.035, 0.02, ...inner(p, 0.16, 0), 0xb7bec7, 6));
+      if (!q) continue;
+      parts.push(gBar(inner(q, 0.36, 0.42), inner(p, 0.36, 0.42), 0.12, FRAME), gBar(inner(q, 0.36, 0.62), inner(p, 0.36, 0.62), 0.07, FRAME));
+      for (const o of [-0.085, 0.085]) parts.push(gBar(inner(q, 0.11, o), inner(p, 0.11, o), 0.022, 0x14161a));
+      if (i % 3 === 0) parts.push(gBar(inner(p, 0.36, 0.42), inner(p, 0.36, 0.95), 0.08, FRAME), gBar(inner(p, 0.36, 0.95), inner(q, 0.36, 0.42), 0.04, 0xb7bec7));
+    }
+    const g = mergeParts(parts); this.own.push(g); const m = new THREE.Mesh(g, MECH); m.userData.lift = this; this.pick.push(m); n.add(m); t.frame = m;
+    const tg = tyreGeo(); this.own.push(tg);
+    t.im = new THREE.InstancedMesh(tg, MECH, pts.length); t.im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); n.add(t.im);
+    t.ready = true; this.spinTrain(t, 0);
+    t.im.computeBoundingSphere();
+  }
+  spinTrain(t, move) {
+    const M4 = _m4, q = _q4, qx = _qx;
+    t.pts.forEach((p, i) => {
+      p.a = (p.a + (move * p.spd * p.dir) / 0.23) % (Math.PI * 2);          // 0,23 m : rayon réel du pneu
+      q.setFromAxisAngle(_yAxis, p.yaw).multiply(qx.setFromAxisAngle(_xAxis, p.a));
+      t.im.setMatrixAt(i, M4.compose(_p4.set(p.x, p.y, p.z), q, _one));
+    });
+    t.im.instanceMatrix.needsUpdate = true;
+  }
+  trainStep(move) {                                    // construit à l'approche, caché au loin (la fluidité sur téléphone)
+    const e = lifthooks.eye, far = TEL ? 110 : 220;
+    for (const t of this.trains || []) {
+      if (!t.center) { t.n.updateWorldMatrix(true, false); t.center = new THREE.Vector3().setFromMatrixPosition(t.n.matrixWorld); t.center.y += 4.5; }
+      const d = e ? Math.hypot(e.x - t.center.x, e.y - t.center.y, e.z - t.center.z) : 0;
+      if (t.ready) t.im.visible = t.frame.visible = d < far;
+      if (d >= far) continue;
+      if (!t.ready) this.buildTrain(t); else if (d < 80) this.spinTrain(t, move);
+    }
   }
 
   /* ---- Portillons de la file (gare de départ) et tapis d'embarquement des 6 places ---- */
@@ -878,6 +963,7 @@ export class Lift {
     const rate = this.emergency ? 0.9 : target > this.v ? 0.1 : 0.2;     // arrêt d'urgence : freinage brutal
     this.v += Math.max(-rate * dt, Math.min(rate * dt, target - this.v));
     const sp = T.speed * this.v;
+    this.trainStep(sp * dt);
     for (const s of this.spin) s.o.rotation[s.a] += sp * s.k * dt;                    // galets, poulies, pneus : v / r
     this.physStep(dt, sp);
     if (k === "tram" || k === "funi") {            // va-et-vient : deux véhicules qui se croisent
@@ -1081,4 +1167,3 @@ export class Lift {
   toJSON() { return { t: this.key, a: [this.A.x, this.A.z], b: [this.B.x, this.B.z], run: this.running, sp: this.speedPct, sto: this.hall ? this.counts().hall : 0, ...(this.custom ? { nm: this.name } : {}), ...(this.closed ? { cl: 1 } : {}), ...(this.color ? { col: this.color } : {}) }; }
   dispose() { this.own.forEach((g) => g.dispose()); if (this.brk) for (const c of this.brk.cab) c.mesh.geometry.dispose(); }
 }
-
