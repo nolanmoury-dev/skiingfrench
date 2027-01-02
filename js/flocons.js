@@ -30,7 +30,7 @@ class Couche {
 
 export class Flocons {
   constructor(scene, h) {
-    this.h = h || (() => 0); this.t = 0; this.frame = 0; this.q = 1; this.cost = 0;
+    this.h = h || (() => 0); this.t = 0; this.frame = 0; this.calc = 200; this.last = 0; this.q = 1; this.cost = 0;
     const phone = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     this.gy = new Float32Array(G * G); this.gk = new Float64Array(G * G).fill(NaN);
     this.wu = new Float32Array(W * W); this.wv = new Float32Array(W * W); this.ww = new Float32Array(W * W); this.wt = 1;
@@ -62,7 +62,7 @@ export class Flocons {
         }`,
     });
     this.layers = phone
-      ? [new Couche(4200, 46, 26, 0.085, 1), new Couche(6000, 460, 180, 0.42, 3)]
+      ? [new Couche(2200, 40, 24, 0.09, 1), new Couche(2600, 400, 160, 0.55, 4)]
       : [new Couche(9000, 60, 32, 0.085, 1), new Couche(15000, 500, 200, 0.42, 3)];
     for (const L of this.layers) { L.pts = new THREE.Points(L.geo, this.mat); L.pts.frustumCulled = false; L.pts.visible = false; L.pts.renderOrder = 5; scene.add(L.pts); }
     this.mat.uniforms.uPx.value = (typeof innerHeight === "number" ? innerHeight * Math.min(2, devicePixelRatio || 1) : 900) * 0.85;
@@ -71,8 +71,10 @@ export class Flocons {
 
   ground(x, z) {                                       // hauteur du sol, calculée une seule fois par case
     const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL), i = (ix & (G - 1)) + (iz & (G - 1)) * G, k = ix * 100003 + iz;
-    if (this.gk[i] !== k) { this.gk[i] = k; this.gy[i] = this.h((ix + 0.5) * CELL, (iz + 0.5) * CELL) + 0.5; }
-    return this.gy[i];
+    if (this.gk[i] !== k) {
+      if (this.calc <= 0) return this.last; this.calc--;                    
+      this.gk[i] = k; this.gy[i] = this.h((ix + 0.5) * CELL, (iz + 0.5) * CELL) + 0.5; }
+    return (this.last = this.gy[i]);
   }
   windField(wind, rain) {                              // rafales : quelques ondes qui traversent la grille
     const t = this.t, base = (rain ? 2 : 0.5) + 13 * wind, dir = 0.35 + Math.sin(t * 0.05) * 0.5, cx = Math.cos(dir), cz = Math.sin(dir);
@@ -85,7 +87,7 @@ export class Flocons {
   spawn(L, i, cam, top) {
     const j = i * 3;
     L.pos[j] = cam.x + (Math.random() - 0.5) * L.B; L.pos[j + 2] = cam.z + (Math.random() - 0.5) * L.B;
-    const g = this.ground(L.pos[j], L.pos[j + 2]), hi = Math.max(cam.y + L.H * 0.5, g + L.H * 0.5);
+    const g = L.every > 1 ? cam.y - L.H * 0.5 : this.ground(L.pos[j], L.pos[j + 2]), hi = Math.max(cam.y + L.H * 0.5, g + L.H * 0.5);
     L.pos[j + 1] = top ? hi - Math.random() * L.H * 0.12 : g + Math.random() * (hi - g);
     L.vx[i] = L.vz[i] = 0; L.vy[i] = -L.vt[i]; L.rest[i] = 0;
   }
@@ -94,7 +96,7 @@ export class Flocons {
   update(dt, cam, fall, wind, rain, light, fog) {
     const on = fall > 0.03; for (const L of this.layers) L.pts.visible = on;
     if (!on) return;
-    const t0 = performance.now(); dt = Math.min(dt, 0.06); this.t += dt; this.frame++;
+    const t0 = performance.now(); this.calc = 30; dt = Math.min(dt, 0.06); this.t += dt; this.frame++;
     const U = this.mat.uniforms; U.uT.value = this.t; U.uRain.value = rain ? 1 : 0; U.uCol.value.setRGB((rain ? 0.66 : 1) * light, (rain ? 0.74 : 1) * light, (rain ? 0.85 : 1) * light);
     if (fog) { U.uFog.value.copy(fog.color); U.uFar.value = fog.far; }
     if ((this.wt += dt) > 0.1) { this.wt = 0; this.windField(wind, rain); }
@@ -116,13 +118,13 @@ export class Flocons {
           }
           pos[j] = x; pos[j + 2] = z; continue;
         }
-        if (moved) { const g = this.ground(x, z); if (y < g + 0.5) y = g + Math.random() * H * 0.5; }
+        if (moved) { const g = ev > 1 ? cam.y - H * 0.5 : this.ground(x, z); if (y < g + 0.5) y = g + Math.random() * H * 0.5; }
         const k = rain ? 1 : Math.min(1, step / tau[i]), flut = rain ? 0 : Math.sin(this.t * fq[i] + ph[i]);
         const tx = this.wu[c] + flut * 0.55, tz = this.wv[c] + (rain ? 0 : Math.cos(this.t * fq[i] * 0.8 + ph[i]) * 0.55);
         const ty = rain ? -17 - vt[i] * 3 : -vt[i] + this.ww[c] - Math.abs(flut) * 0.12;
         vx[i] += (tx - vx[i]) * k; vy[i] += (ty - vy[i]) * k; vz[i] += (tz - vz[i]) * k;
         x += vx[i] * step; y += vy[i] * step; z += vz[i] * step;
-        const g = this.ground(x, z);
+        const g = ev > 1 ? -1e9 : this.ground(x, z);                          // au loin, inutile de chercher le sol
         if (y <= g) {
           if (rain) { this.spawn(L, i, cam, true); continue; }
           y = g + 0.03 + Math.random() * 0.05; rest[i] = 5 + Math.random() * 25;
@@ -135,3 +137,4 @@ export class Flocons {
     if (this.cost > 5) this.q = Math.max(0.35, this.q - dt * 0.15); else if (this.cost < 2.5) this.q = Math.min(1, this.q + dt * 0.08);
   }
 }
+
